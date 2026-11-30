@@ -1,0 +1,64 @@
+import 'dart:async';
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import '../../app/theme.dart';
+import '../../services/pdf_service.dart';
+import '../../services/workspace_controller.dart';
+import '../../widgets/panels.dart';
+import '../document/page_surface.dart';
+
+class PresentationView extends StatefulWidget {
+  final WorkspaceController controller;final PdfService? pdf;final VoidCallback onExit;
+  const PresentationView({super.key,required this.controller,required this.onExit,this.pdf});
+  @override State<PresentationView> createState()=>_PresentationViewState();
+}
+class _PresentationViewState extends State<PresentationView> {
+  WorkspaceController get c=>widget.controller;
+  int index=0,step=0;
+  bool chrome=true;
+  double ratio=.35;
+  Timer? hide,automatic;
+  @override void initState(){super.initState();index=c.pageIndex();ratio=(c.session['scriptRatio'] as num?)?.toDouble()?? .35;_schedule();}
+  void _show(){hide?.cancel();setState(()=>chrome=true);hide=Timer(const Duration(seconds:3),(){if(mounted)setState(()=>chrome=false);});}
+  void _schedule(){automatic?.cancel();final effects=c.active!.pages[index].effects;
+    if(step<effects.length&&effects[step].automatic)automatic=Timer(const Duration(milliseconds:650),next);}
+  void next(){setState((){final page=c.active!.pages[index];if(step<page.effects.length){step++;}
+    else if(index<c.active!.pages.length-1){index++;step=0;c.setPage(index);}});_schedule();}
+  void previous(){automatic?.cancel();setState((){if(step>0){step--;}else if(index>0){index--;step=c.active!.pages[index].effects.length;c.setPage(index);}});}
+  @override void dispose(){hide?.cancel();automatic?.cancel();super.dispose();}
+  @override Widget build(BuildContext context){
+    final doc=c.active!,page=doc.pages[index],showScript=c.session['presentScript']==true;
+    Widget slide=LayoutBuilder(builder:(context,box)=>GestureDetector(behavior:HitTestBehavior.opaque,onTapUp:(d){
+      if(c.laser){_show();return;}if(d.localPosition.dx<box.maxWidth*.3)previous();else next();_show();
+    },child:Center(child:AspectRatio(aspectRatio:page.displayWidth/page.displayHeight,
+      child:RotatedBox(quarterTurns:page.quarterTurns,child:AnimatedSwitcher(duration:const Duration(milliseconds:250),child:PageSurface(key:ValueKey(page.id),
+        controller:c,documentId:doc.id,pageId:page.id,pdf:widget.pdf,presenting:true,effectStep:step)))))));
+    Widget script=Material(color:Theme.of(context).colorScheme.surface,child:SingleChildScrollView(padding:const EdgeInsets.all(24),
+      child:SelectableText(page.script,style:const TextStyle(fontSize:20,height:1.65))));
+    return Focus(autofocus:true,onKeyEvent:(node,event){if(event is! KeyDownEvent)return KeyEventResult.ignored;
+      if(event.logicalKey==LogicalKeyboardKey.escape){widget.onExit();return KeyEventResult.handled;}
+      if([LogicalKeyboardKey.arrowRight,LogicalKeyboardKey.space,LogicalKeyboardKey.pageDown].contains(event.logicalKey)){next();return KeyEventResult.handled;}
+      if([LogicalKeyboardKey.arrowLeft,LogicalKeyboardKey.pageUp].contains(event.logicalKey)){previous();return KeyEventResult.handled;}
+      return KeyEventResult.ignored;},child:LayoutBuilder(builder:(context,box)=>MouseRegion(onHover:(_)=>_show(),child:Stack(children:[
+        Positioned.fill(child:showScript?Row(crossAxisAlignment:CrossAxisAlignment.stretch,children:[
+          if(!c.leftHand)SizedBox(width:box.maxWidth*ratio,child:script),
+          if(c.leftHand)Expanded(child:slide),
+          GestureDetector(onHorizontalDragUpdate:(d){setState(()=>ratio=(ratio+(c.leftHand?-d.delta.dx:d.delta.dx)/box.maxWidth).clamp(.2,.65));c.session['scriptRatio']=ratio;},
+            child:MouseRegion(cursor:SystemMouseCursors.resizeColumn,child:Container(width:8,color:opticalBlue.withValues(alpha:.35)))),
+          if(!c.leftHand)Expanded(child:slide),
+          if(c.leftHand)SizedBox(width:box.maxWidth*ratio,child:script),
+        ]):slide),
+        Positioned(bottom:12,left:c.leftHand?12:null,right:c.leftHand?null:12,child:AnimatedOpacity(opacity:chrome?1:0,duration:motion,
+          child:IgnorePointer(ignoring:!chrome,child:Row(mainAxisSize:MainAxisSize.min,children:[
+          ToolButton(label:'발표 종료',icon:Icons.close,onTap:widget.onExit),const SizedBox(width:6),
+          ToolButton(label:'레이저',icon:Icons.gesture,selected:c.laser,onTap:()=>c.state('laser',!c.laser),onLongPress:()=>laserSettings(context,c)),const SizedBox(width:6),
+          ToolButton(label:'대본',icon:Icons.notes,selected:showScript,onTap:()=>c.state('presentScript',!showScript)),
+        ])))),
+        if(c.laser)...[Positioned(left:showScript&&!c.leftHand?box.maxWidth*ratio+16:8,top:box.maxHeight/2-24,child:ToolButton(label:'이전',icon:Icons.chevron_left,onTap:previous)),
+          Positioned(right:showScript&&c.leftHand?box.maxWidth*ratio+16:8,top:box.maxHeight/2-24,child:ToolButton(label:'다음',icon:Icons.chevron_right,onTap:next))],
+        if(!chrome)Positioned(bottom:0,left:0,right:0,height:24,child:GestureDetector(behavior:HitTestBehavior.translucent,onTap:_show,onVerticalDragStart:(_)=>_show())),
+      ]))));
+  }
+}
+Future<void> laserSettings(BuildContext context,WorkspaceController c)=>panel<void>(context,'레이저',(ctx)=>Row(mainAxisAlignment:MainAxisAlignment.spaceEvenly,children:[
+  for(final entry in {'dot':'점','tail':'꼬리','ring':'원형 강조'}.entries)TextButton(onPressed:(){c.setting('laserStyle',entry.key);Navigator.pop(ctx);},child:Text(entry.value))]));

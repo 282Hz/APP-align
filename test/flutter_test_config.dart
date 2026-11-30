@@ -1,0 +1,31 @@
+import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
+import 'package:flutter/services.dart';
+import 'package:flutter_test/flutter_test.dart';
+Future<void> testExecutable(FutureOr<void> Function() main) async {
+  TestWidgetsFlutterBinding.ensureInitialized();
+  if(Platform.isWindows){
+    final windows=Platform.environment['WINDIR']??r'C:\Windows';
+    final file=File('$windows/Fonts/malgun.ttf');
+    if(await file.exists()){
+      final bytes=await file.readAsBytes();
+      // Match Timote's review harness: load the actual icon assets and replace
+      // FlutterTest/Ahem aliases so custom-painted text can be reviewed too.
+      final manifest=jsonDecode(await rootBundle.loadString('FontManifest.json')) as List;
+      final families=<String>{};
+      for(final font in manifest){
+        final name=font['family'] as String;
+        families.add(name);
+        final loader=FontLoader(name);
+        for(final asset in font['fonts'] as List){loader.addFont(rootBundle.load(asset['asset'] as String));}
+        await loader.load();
+      }
+      for(final name in ['Malgun Gothic','Roboto','sans-serif','serif','monospace','Ahem','FlutterTest']){
+        if(families.contains(name))continue;
+        final loader=FontLoader(name)..addFont(Future.value(ByteData.sublistView(bytes)));await loader.load();
+      }
+    }
+  }
+  await main();
+}
