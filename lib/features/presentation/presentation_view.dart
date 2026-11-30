@@ -40,7 +40,7 @@ class _PresentationViewState extends State<PresentationView> {
       if([LogicalKeyboardKey.arrowRight,LogicalKeyboardKey.space,LogicalKeyboardKey.pageDown].contains(event.logicalKey)){next();return KeyEventResult.handled;}
       if([LogicalKeyboardKey.arrowLeft,LogicalKeyboardKey.pageUp].contains(event.logicalKey)){previous();return KeyEventResult.handled;}
       return KeyEventResult.ignored;},child:LayoutBuilder(builder:(context,box)=>MouseRegion(onHover:(_)=>_show(),child:Stack(children:[
-        Positioned.fill(child:showScript?Row(children:[
+        Positioned.fill(child:showScript?Row(crossAxisAlignment:CrossAxisAlignment.stretch,children:[
           if(!c.leftHand)SizedBox(width:box.maxWidth*ratio,child:script),
           if(c.leftHand)Expanded(child:slide),
           GestureDetector(onHorizontalDragUpdate:(d){setState(()=>ratio=(ratio+(c.leftHand?-d.delta.dx:d.delta.dx)/box.maxWidth).clamp(.2,.65));c.session['scriptRatio']=ratio;},
@@ -54,8 +54,8 @@ class _PresentationViewState extends State<PresentationView> {
           ToolButton(label:'레이저',icon:Icons.gesture,selected:c.laser,onTap:()=>c.state('laser',!c.laser),onLongPress:()=>laserSettings(context,c)),const SizedBox(width:6),
           ToolButton(label:'대본',icon:Icons.notes,selected:showScript,onTap:()=>c.state('presentScript',!showScript)),
         ])))),
-        if(c.laser)...[Positioned(left:8,top:box.maxHeight/2-24,child:ToolButton(label:'이전',icon:Icons.chevron_left,onTap:previous)),
-          Positioned(right:8,top:box.maxHeight/2-24,child:ToolButton(label:'다음',icon:Icons.chevron_right,onTap:next))],
+        if(c.laser)...[Positioned(left:showScript&&!c.leftHand?box.maxWidth*ratio+16:8,top:box.maxHeight/2-24,child:ToolButton(label:'이전',icon:Icons.chevron_left,onTap:previous)),
+          Positioned(right:showScript&&c.leftHand?box.maxWidth*ratio+16:8,top:box.maxHeight/2-24,child:ToolButton(label:'다음',icon:Icons.chevron_right,onTap:next))],
         if(!chrome)Positioned(bottom:0,left:0,right:0,height:24,child:GestureDetector(behavior:HitTestBehavior.translucent,onTap:_show,onVerticalDragStart:(_)=>_show())),
       ]))));
   }

@@ -82,5 +82,12 @@ void main(){
     await tester.tap(find.byTooltip('대본'));await tester.pumpAndSettle();await captureReview(tester,'presentation-notes');
     await tester.tapAt(const Offset(1100,350));await tester.pumpAndSettle();expect(tester.takeException(),isNull);
     await tester.tap(find.byTooltip('레이저'));await tester.pumpAndSettle();await captureReview(tester,'presentation-laser');
+    final scriptPane=find.ancestor(of:find.byType(SelectableText),matching:find.byType(Material)).first;
+    expect(tester.getRect(find.byTooltip('이전')).overlaps(tester.getRect(scriptPane)),isFalse);
+    expect(tester.getRect(find.byTooltip('다음')).overlaps(tester.getRect(scriptPane)),isFalse);
+    c.setting('leftHand',true);await tester.pumpAndSettle();
+    await captureReview(tester,'presentation-laser-left');
+    expect(tester.getRect(find.byTooltip('이전')).overlaps(tester.getRect(scriptPane)),isFalse);
+    expect(tester.getRect(find.byTooltip('다음')).overlaps(tester.getRect(scriptPane)),isFalse);
   });
 }
