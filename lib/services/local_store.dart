@@ -10,6 +10,13 @@ import 'package:path_provider/path_provider.dart';
 import '../core/ids.dart';
 import '../models/workspace.dart';
 
+// Keep isolate closures outside LocalStore's transaction context: that context
+// holds the pending save Future, which cannot be sent to another isolate.
+Future<Uint8List> _encodePage(Json page) => Isolate.run(
+  () => Uint8List.fromList(utf8.encode(jsonEncode(page))),
+);
+Future<String> _encodeManifest(Json snapshot) => Isolate.run(() => jsonEncode(snapshot));
+
 /// Immutable blobs and two validated generations. A crash cannot publish a
 /// manifest until every page referenced by that manifest has been flushed.
 class LocalStore {
@@ -49,6 +56,7 @@ class LocalStore {
   }
 
   Future<WorkspaceData> load() async {
+    recovered = false;
     final candidates = <({int generation, Json data})>[];
     bool found = false;
     for (final slot in [0, 1]) {
@@ -59,8 +67,10 @@ class LocalStore {
         final envelope = jsonDecode(await f.readAsString()) as Json;
         final payload = envelope['payload'] as String;
         if (sha256.convert(utf8.encode(payload)).toString() !=
-            envelope['sha256'])
+            envelope['sha256']) {
+          recovered = true;
           continue;
+        }
         candidates.add((
           generation: envelope['generation'] as int,
           data: jsonDecode(payload) as Json,
@@ -103,14 +113,12 @@ class LocalStore {
       for (final doc in docs.values) {
         final hashes = <String>[];
         for (final page in doc['pages'] as List) {
-          final encoded = await Isolate.run(
-            () => Uint8List.fromList(utf8.encode(jsonEncode(page))),
-          );
+          final encoded = await _encodePage(page as Json);
           hashes.add(await putBlob(encoded));
         }
         doc['pages'] = hashes;
       }
-      final payload = await Isolate.run(() => jsonEncode(snapshot));
+      final payload = await _encodeManifest(snapshot);
       final next = _generation + 1;
       final envelope = jsonEncode({
         'generation': next,

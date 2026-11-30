@@ -160,7 +160,11 @@ class _PageSurfaceState extends State<PageSurface> with TickerProviderStateMixin
     _reset();c.changed();
     if(selected.isNotEmpty&&mounted)_selectionMenu();
   }
-  void _cancel(PointerEvent e){pointer=null;erasing=false;_reset();c.changed();}
+  void _cancel(PointerEvent e){
+    // Android can cancel a palm/finger pointer while the pen is still down.
+    if(e.pointer!=pointer)return;
+    pointer=null;erasing=false;_reset();c.changed();
+  }
   void _reset(){points=[];draft=null;start=null;last=null;guides=[];live.value++;}
   Future<void> _newText(Offset at) async {
     final text=await askText(context,'글자',label:'내용',multiline:true);if(text==null||!mounted)return;

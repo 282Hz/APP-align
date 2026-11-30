@@ -4,19 +4,20 @@
 
 논문·강의노트·실험자료를 마인드맵 공간에 모으고 PDF 위에 필기하는 Flutter/Dart Android·Windows 앱입니다. 원본 파일은 보존하고 페이지, 필기, 객체, 발표 대본을 별도로 저장합니다.
 
+현재 개발 순서는 **Android 앱 안정화 → Windows 앱 구현·검증**입니다. Android의 문서 열기, S펜·터치 입력, 자동 저장·복구와 로컬 APK 실행을 먼저 검증합니다. 기존 Windows runner와 빌드 스크립트는 후속 단계에 사용합니다.
+
 > 개발 중인 첫 버전입니다. 기능 지원 범위와 검증하지 못한 항목은 [기능 상태](docs/FEATURE_STATUS.md)에 구분합니다. 기기 검증 전에는 중요한 원본의 유일한 보관 장소로 사용하지 마세요.
 
-## Windows에서 빌드
+## Android 로컬 빌드 (Windows PC)
 
 기존 Flutter·Android Studio·Visual Studio 개발 환경을 사용합니다. 설치 도구나 SDK를 자동 재설치하지 않습니다. 이 프로젝트는 **Flutter 3.50.1 / Dart 3.14 이상**을 사용합니다. 기존 SDK 버전이 낮으면 배치 파일은 오류를 표시하고 중단합니다.
 
 | 실행할 파일 | 출력 |
 | --- | --- |
-| `build_windows.bat` | `build/windows/x64/runner/Release/align_notes.exe` 및 동반 파일 |
 | `build_android.bat` | 서명 검증 APK → `C:\develop\APK\APP-align\` |
 | `build_aab.bat` | 서명 검증 AAB → 같은 폴더 |
 
-Windows 실행 파일은 **Release 폴더 전체**를 함께 보관합니다. PDFium과 플러그인 DLL, 데이터 폴더가 필요합니다. Windows 개발자 모드와 C++ 데스크톱 도구는 Flutter Windows 플러그인의 기본 빌드 조건입니다.
+Windows 앱의 `build_windows.bat`는 후속 구현·검증 단계용입니다. 현재 PR 검증의 Windows 러너는 Flutter 공통 코드와 Android 화면 크기의 UI를 검사하는 호스트이며 Windows 실행 파일을 빌드하지 않습니다.
 
 프로젝트에는 Android·Windows 네이티브 runner가 포함됩니다. 누락된 runner만 `tool/bootstrap.dart`가 설치된 Flutter로 재생성합니다. 앱 소스, 기존 서명, SDK 설정은 덮어쓰지 않습니다. Gradle wrapper의 실행 스크립트·JAR, `local.properties`는 Flutter가 준비하는 로컬 파일입니다.
 

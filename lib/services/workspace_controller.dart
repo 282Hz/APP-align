@@ -10,6 +10,9 @@ class WorkspaceController extends ChangeNotifier {
   WorkspaceData data;
   final LocalStore? store;
   Timer? _saveTimer;
+  Future<void>? _flushWork;
+  int _revision=0;
+  bool _disposed=false,_flushAgain=false;
   String? saveError;
   bool saving=false;
   final Map<String,List<String>> _undo={},_redo={};
@@ -42,18 +45,34 @@ class WorkspaceController extends ChangeNotifier {
   }
   NotePage? get page=>active?.pages[pageIndex()];
   void changed({bool save=true}) {
+    if(_disposed)return;
+    if(save)_revision++;
     notifyListeners();
     if(save&&store!=null) {
       _saveTimer?.cancel();
       _saveTimer=Timer(const Duration(milliseconds:280),flush);
     }
   }
-  Future<void> flush() async {
+  Future<void> flush() {
     _saveTimer?.cancel();
-    if(store==null)return;
+    if(store==null)return Future.value();
+    if(_flushWork!=null){_flushAgain=true;return _flushWork!;}
     saving=true;
-    try {await store!.save(data);saveError=null;}catch(e){saveError='저장 실패: $e';}
-    saving=false;notifyListeners();
+    return _flushWork=_saveChanges().whenComplete(() {
+      _flushWork=null;saving=false;
+      if(!_disposed)notifyListeners();
+    });
+  }
+  Future<void> _saveChanges() async {
+    try {
+      int revision;
+      do {
+        _flushAgain=false;
+        revision=_revision;
+        await store!.save(data);
+      } while(revision!=_revision||_flushAgain);
+      saveError=null;
+    }catch(e){saveError='저장 실패: $e';}
   }
   void setting(String key,dynamic value){settings[key]=value;changed();}
   void state(String key,dynamic value){session[key]=value;changed();}
@@ -184,5 +203,5 @@ class WorkspaceController extends ChangeNotifier {
     final before=d.pages.take(index).where((p)=>ids.contains(p.id)).length;
     d.pages.removeWhere((p)=>ids.contains(p.id));d.pages.insertAll((index-before).clamp(0,d.pages.length),moving);changed();
   }
-  @override void dispose(){_saveTimer?.cancel();super.dispose();}
+  @override void dispose(){_disposed=true;_saveTimer?.cancel();super.dispose();}
 }

@@ -4,14 +4,13 @@ import 'dart:io';
 import 'dart:ffi';
 import 'package:ffi/ffi.dart';
 import 'package:pdfium_dart/pdfium_dart.dart' as native;
-import 'dart:isolate';
 import 'dart:math' as math;
 import 'dart:typed_data';
 import 'dart:ui' as ui;
 import 'package:flutter/material.dart';
-import 'package:image/image.dart' as img;
 import 'package:pdfrx/pdfrx.dart' as rx;
 import '../models/workspace.dart';
+import '../core/image_tasks.dart';
 import 'local_store.dart';
 import 'ocr_service.dart';
 import 'dart:convert';
@@ -81,7 +80,7 @@ class PdfService {
         if(image==null)return null;
         try {
           final bitmap=image.createImageNF();
-          final bytes=await Isolate.run(()=>Uint8List.fromList(img.encodePng(bitmap)));
+          final bytes=await encodePngInBackground(bitmap);
           _images[key]=bytes;_bytes+=bytes.length;
           while(_bytes>maxCacheBytes&&_images.length>1){final old=_images.remove(_images.keys.first)!;_bytes-=old.length;}
           return bytes;

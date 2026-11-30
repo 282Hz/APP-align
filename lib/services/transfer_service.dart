@@ -1,6 +1,5 @@
 import 'dart:convert';
 import 'dart:io';
-import 'dart:isolate';
 import 'dart:math' as math;
 import 'dart:typed_data';
 import 'dart:ui' as ui;
@@ -14,6 +13,7 @@ import 'package:pdf/pdf.dart' as pdf;
 import 'package:pdf/widgets.dart' as pw;
 
 import '../core/ids.dart';
+import '../core/image_tasks.dart';
 import '../features/document/page_surface.dart';
 import '../models/workspace.dart';
 import 'pdf_annotations.dart';
@@ -69,11 +69,9 @@ class TransferService {
       originalPresentation=await pdfs.store.putBlob(bytes);
       pages = await PptxService(pdfs.store).import(bytes);
     } else if (['jpg', 'jpeg', 'png'].contains(ext)) {
-      final bitmap = await Isolate.run(() => img.decodeImage(bytes));
+      final bitmap = await decodeImageInBackground(bytes);
       if (bitmap == null) throw const FormatException('이미지 해석 실패');
-      final normalized = await Isolate.run(
-        () => Uint8List.fromList(img.encodePng(bitmap)),
-      );
+      final normalized = await encodePngInBackground(bitmap);
       final hash = await pdfs.store.putBlob(normalized);
       final scale = math.min(1.0, 1000 / bitmap.width);
       final w = bitmap.width * scale, h = bitmap.height * scale;
@@ -133,7 +131,7 @@ class TransferService {
             o.kind == 'text' ||
             o.kind == 'shape') {
           final png = await renderObject(o);
-          final image = await Isolate.run(() => img.decodePng(png));
+          final image = await decodeImageInBackground(png);
           if (image != null) {
             final rgb = image.getBytes(order: img.ChannelOrder.rgb);
             final alpha = Uint8List(image.width * image.height);
@@ -267,14 +265,7 @@ class TransferService {
     }
     var bytes = await _pictureBytes(recorder, w, h);
     if (annotations && p.quarterTurns % 4 != 0) {
-      bytes = await Isolate.run(() {
-        final source = img.decodePng(bytes)!;
-        return Uint8List.fromList(
-          img.encodePng(
-            img.copyRotate(source, angle: (p.quarterTurns % 4) * 90),
-          ),
-        );
-      });
+      bytes = await rotatePngInBackground(bytes,p.quarterTurns);
     }
     return bytes;
   }
@@ -307,11 +298,7 @@ class TransferService {
     for (var i = 0; i < doc.pages.length; i++) {
       var bytes = await renderPage(doc.pages[i]);
       if (jpeg)
-        bytes = await Isolate.run(
-          () => Uint8List.fromList(
-            img.encodeJpg(img.decodePng(bytes)!, quality: 95),
-          ),
-        );
+        bytes = await pngToJpegInBackground(bytes);
       archive.addFile(
         ArchiveFile(
           '${(i + 1).toString().padLeft(3, '0')}.${jpeg ? 'jpg' : 'png'}',

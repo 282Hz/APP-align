@@ -13,6 +13,19 @@ Future<void> setup(WidgetTester tester,WorkspaceController c)async{
   await tester.pumpWidget(RepaintBoundary(child:AlignApp(controller:c)));await tester.pumpAndSettle();
 }
 void main(){
+  testWidgets('a cancelled palm pointer does not discard a pen stroke',(tester)async{
+    final c=WorkspaceController(WorkspaceData());c.addDocument('Palm rejection');c.state('bVisible',false);
+    await setup(tester,c);
+    final at=tester.getRect(find.byType(PageSurface).first).topLeft+const Offset(180,220);
+    final pen=await tester.startGesture(at,pointer:11,kind:PointerDeviceKind.stylus);
+    await pen.moveBy(const Offset(25,10));
+    final palm=await tester.startGesture(at+const Offset(55,55),pointer:12,kind:PointerDeviceKind.touch);
+    await palm.cancel();
+    await pen.moveBy(const Offset(30,-10));await pen.up();await tester.pumpAndSettle();
+    expect(c.page!.strokes,hasLength(1));
+    expect(c.page!.strokes.single.points.length,greaterThan(1));
+    expect(tester.takeException(),isNull);
+  });
   testWidgets('stylus writes vector ink; touch scroll does not ink; lock rejects strokes',(tester)async{
     final c=WorkspaceController(WorkspaceData());c.addDocument('Stylus');c.state('bVisible',false);
     await setup(tester,c);

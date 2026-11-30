@@ -1,7 +1,9 @@
 import 'dart:convert';
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:archive/archive.dart';
+import 'package:image/image.dart' as img;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:pdfrx/pdfrx.dart' as rx;
 import 'package:pdf/widgets.dart' as pw;
@@ -34,6 +36,11 @@ void main() {
           doc = c.addDocument('fixture.pdf', pages: pages);
       pages.single.bookmark = 'Introduction';
       pages.single.script = 'Speaker notes must not be in the PDF body';
+      // Exercise the service's background PNG path with a live PDF handle.
+      final preview=await pdf.render(pages.single,width:300);
+      expect(preview,isNotNull);
+      expect(img.decodePng(preview!)!.width,300);
+      pages.single.objects.add(PageObject(text:'Editable note',x:40,y:220));
       pages.single.strokes.add(
         InkStroke(
           tool: InkTool.pen,
@@ -92,6 +99,31 @@ void main() {
       await pdf.dispose();
       c.dispose();
       await dir.delete(recursive: true);
+    }
+  });
+  test('images import and export after rotation with live service state',()async {
+    final dir=await Directory.systemTemp.createTemp('align-image-');
+    final store=LocalStore(dir), c=WorkspaceController(WorkspaceData());
+    final pdf=PdfService(store);
+    final transfer=TransferService(c,pdf);
+    try {
+      final source=img.Image(width:40,height:20)..setPixelRgba(4,4,255,200,50,255);
+      final doc=(await transfer.import('fixture.png',Uint8List.fromList(img.encodePng(source))))!;
+      expect(doc.pages.single.width,40);
+      expect(doc.pages.single.height,20);
+      expect(doc.pages.single.objects.single.asset,isNotNull);
+      doc.pages.single.quarterTurns=1;
+      final png=img.decodePng(await transfer.renderPage(doc.pages.single,maxWidth:40))!;
+      expect(png.width,20);
+      expect(png.height,40);
+      final archive=ZipDecoder().decodeBytes(await transfer.exportImages(doc,jpeg:true));
+      expect(archive.files.single.name,'001.jpg');
+      final jpeg=img.decodeJpg(archive.files.single.content)!;
+      expect(jpeg.height,greaterThan(jpeg.width));
+    } finally {
+      await pdf.dispose();
+      c.dispose();
+      await dir.delete(recursive:true);
     }
   });
   test(

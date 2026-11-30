@@ -2,6 +2,8 @@
 
 이 문서는 구현 코드가 있는 기능과 실기기·외부 프로그램 검증이 남은 기능을 구분합니다. 첫 릴리스 전 완료 선언을 위한 체크리스트입니다.
 
+개발 우선순위는 Android 앱 안정화가 먼저이며, Windows 앱 구현·실행 검증은 그 이후입니다. Windows 호스트에서 실행하는 공통 코드·화면 테스트를 Windows 제품 검증으로 간주하지 않습니다. Android APK와 Galaxy S펜 실기기 결과도 별도로 확인해야 합니다.
+
 | 지시서 영역 | 현재 구현 | 제한 및 남은 검증 |
 | --- | --- | --- |
 | 1 GitHub·로컬 빌드 | Android/Windows runner, APK/AAB/Windows 배치 파일, 고정 로컬 서명, PC APK 보관 규칙 | Android release/AAB 및 기존 PC 러너 실제 실행 결과 확인 필요 |
