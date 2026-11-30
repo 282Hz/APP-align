@@ -52,7 +52,7 @@ class _PageSurfaceState extends State<PageSurface> with SingleTickerProviderStat
     (e.kind==PointerDeviceKind.stylus||e.kind==PointerDeviceKind.invertedStylus||e.kind==PointerDeviceKind.mouse||c.settings['palmRejection']==false);
   @override Widget build(BuildContext context)=>LayoutBuilder(builder:(context,box){
     final p=page;scale=box.maxWidth/p.width;
-    final key='${p.source}:${p.sourcePage}:${(box.maxWidth*MediaQuery.devicePixelRatioOf(context)).round()}';
+    final key='${p.source}:${p.sourcePage}:${p.sourceScale}:${p.sourceX}:${p.sourceY}:${(box.maxWidth*MediaQuery.devicePixelRatioOf(context)).round()}';
     if(_sourceKey!=key){_sourceKey=key;_image=widget.pdf?.render(p,width:box.maxWidth*MediaQuery.devicePixelRatioOf(context));_text=null;}
     return Listener(onPointerDown:_down,onPointerMove:_move,onPointerUp:_up,onPointerCancel:_cancel,
       child:GestureDetector(behavior:HitTestBehavior.opaque,onLongPressStart:widget.thumbnail||widget.presenting?null:(d)=>_longPress(local(d.localPosition)),
@@ -234,6 +234,7 @@ class _PageSurfaceState extends State<PageSurface> with SingleTickerProviderStat
         ToolButton(label:'선택 해제',icon:Icons.deselect,onTap:(){selected.clear();live.value++;Navigator.pop(ctx);}),
       ]),
       for(final o in page.objects.where((o)=>selected.contains(o.id)))...[
+        if(o.kind=='text')ListTile(leading:const Icon(Icons.font_download_outlined),title:const Text('글꼴'),onTap:()async{Navigator.pop(ctx);final name=await askText(context,'글꼴',value:o.fontFamily??c.settings['fontFamily']??'',label:'설치된 글꼴 이름');if(name!=null){c.checkpoint(widget.documentId);o.fontFamily=name;c.changed();}}),
         if(o.kind=='text')ListTile(leading:const Icon(Icons.edit),title:const Text('텍스트 편집'),onTap:()async{Navigator.pop(ctx);final text=await askText(context,'글자',value:o.text,label:'내용',multiline:true);
           if(text!=null){c.checkpoint(widget.documentId);o.text=text;c.changed();}}),
         if(o.kind=='image')ListTile(leading:const Icon(Icons.picture_in_picture_alt),title:const Text('그림 띄우기'),onTap:(){if(o.asset!=null)c.data.figures.add(FigureWindow(assets:[o.asset!]));c.changed();Navigator.pop(ctx);}),
@@ -319,7 +320,7 @@ class InkPainter extends CustomPainter {
       canvas.translate(o.rect.center.dx,o.rect.center.dy);canvas.rotate(o.rotation);canvas.translate(-o.width/2,-o.height/2);
       if(o.kind=='text'){
         final text=TextPainter(text:TextSpan(text:o.text,style:TextStyle(color:Color(o.color),fontSize:o.fontSize,height:1.35,
-          fontFamily:controller.settings['fontFamily'] as String?,fontFamilyFallback:const ['Malgun Gothic','Noto Sans CJK KR'])),
+          fontFamily:o.fontFamily??controller.settings['fontFamily'] as String?,fontFamilyFallback:const ['Malgun Gothic','Noto Sans CJK KR'])),
           textDirection:TextDirection.ltr,textAlign:switch(o.align){'center'=>TextAlign.center,'right'=>TextAlign.right,_=>TextAlign.left});
         text.layout(maxWidth:o.width);text.paint(canvas,Offset.zero);
       }else if(o.kind=='shape'){drawShape(canvas,o);}

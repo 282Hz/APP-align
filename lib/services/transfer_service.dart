@@ -62,10 +62,11 @@ class TransferService {
       }
       return null;
     }
-    List<NotePage> pages;
+    List<NotePage> pages;String? originalPresentation;
     if (ext == 'pdf') {
       pages = await pdfs.importPdf(bytes);
     } else if (ext == 'pptx') {
+      originalPresentation=await pdfs.store.putBlob(bytes);
       pages = await PptxService(pdfs.store).import(bytes);
     } else if (['jpg', 'jpeg', 'png'].contains(ext)) {
       final bitmap = await Isolate.run(() => img.decodeImage(bytes));
@@ -102,7 +103,7 @@ class TransferService {
       controller.changed();
       return controller.active;
     }
-    return controller.addDocument(name, pages: pages);
+    final doc=controller.addDocument(name, pages: pages);if(originalPresentation!=null){doc.metadata['originalPresentation']=originalPresentation;doc.metadata['importNotice']='PPTX 기본 객체를 가져왔습니다. 복잡한 서식·차트·효과는 원본과 다를 수 있습니다.';}return doc;
   }
 
   Future<Uint8List> blank(NotePage p) async {
@@ -182,7 +183,7 @@ class TransferService {
             fontSize: object.fontSize,
             color: Color(object.color),
             height: 1.35,
-            fontFamily: controller.settings['fontFamily'],
+            fontFamily: object.fontFamily??controller.settings['fontFamily'],
             fontFamilyFallback: const ['Malgun Gothic', 'Noto Sans CJK KR'],
           ),
         ),
@@ -285,8 +286,8 @@ class TransferService {
   ) async {
     final picture = recorder.endRecording(),
         image = await picture.toImage(
-          width.clamp(1, 6000),
-          height.clamp(1, 8000),
+          width.clamp(1, 8192),
+          height.clamp(1, 8192),
         );
     try {
       final data = await image.toByteData(format: ui.ImageByteFormat.png);
@@ -340,6 +341,7 @@ class TransferService {
         if (p.source != null) hashes.add(p.source!);
         for (final o in p.objects) if (o.asset != null) hashes.add(o.asset!);
       }
+    for(final doc in controller.data.documents.values){final known=doc.metadata['figures'] as Map?;if(known!=null)hashes.addAll(known.values.whereType<String>());if(doc.metadata['originalPresentation'] is String)hashes.add(doc.metadata['originalPresentation']);}
     for (final f in controller.data.figures) hashes.addAll(f.assets);
     for (final hash in hashes) {
       final bytes = await File(pdfs.store.blobPath(hash)).readAsBytes();
@@ -367,6 +369,7 @@ class TransferService {
         if (p.source != null) required.add(p.source!);
         for (final o in p.objects) if (o.asset != null) required.add(o.asset!);
       }
+    for(final doc in imported.documents.values){final known=doc.metadata['figures'] as Map?;if(known!=null)required.addAll(known.values.whereType<String>());if(doc.metadata['originalPresentation'] is String)required.add(doc.metadata['originalPresentation']);}
     for (final f in imported.figures) required.addAll(f.assets);
     // Validate the complete archive before publishing any workspace changes.
     for (final hash in required) {

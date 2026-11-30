@@ -50,7 +50,7 @@ jobs:
       - name: Analyze
         run: flutter analyze --no-fatal-infos
       - name: Tests and UI review
-        if: always() && steps.dependencies.outcome == 'success'
+        if: ${{ !cancelled() && steps.dependencies.outcome == 'success' }}
         run: flutter test --reporter expanded
       - name: Validate PowerPoint package
         run: dotnet run --project tool/OpenXmlVerify -- .review/interop.pptx

@@ -10,6 +10,8 @@ import 'widgets/panels.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
+  PaintingBinding.instance.imageCache.maximumSizeBytes=64*1024*1024;
+  PaintingBinding.instance.imageCache.maximumSize=60;
   try {
     await pdfrxFlutterInitialize();
     final store=await LocalStore.open();

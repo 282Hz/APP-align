@@ -1,0 +1,20 @@
+name: Stop stalled capture run
+on:
+  pull_request:
+    types: [synchronize]
+permissions:
+  actions: write
+jobs:
+  stop-stalled:
+    if: github.repository == '282Hz/APP-align' && github.actor == github.repository_owner && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.head.ref == 'feat/align-notes'
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - name: Stop the known stalled capture before its hard timeout
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          status=$(gh api repos/282Hz/APP-align/actions/runs/46337322667 --jq .status)
+          if [ "$status" != "completed" ]; then
+            gh api --method POST repos/282Hz/APP-align/actions/runs/46337322667/force-cancel --silent
+          fi

@@ -97,7 +97,7 @@ class _WorkspaceScreenState extends State<WorkspaceScreen> with WidgetsBindingOb
     ]));
   }
   Widget _tabs()=>SizedBox(height:42,child:ListView(scrollDirection:Axis.horizontal,children:[for(final id in c.tabs)
-    LongPressDraggable<String>(data:id,feedback:Material(color:photoYellow,borderRadius:BorderRadius.circular(10),child:Padding(padding:const EdgeInsets.all(14),child:Text(c.data.documents[id]!.title))),
+    LongPressDraggable<String>(delay:Duration(milliseconds:Theme.of(context).platform==TargetPlatform.windows?0:500),data:id,feedback:Material(color:photoYellow,borderRadius:BorderRadius.circular(10),child:Padding(padding:const EdgeInsets.all(14),child:Text(c.data.documents[id]!.title))),
       child:InkWell(onTap:()=>c.openDocument(id),child:Container(constraints:const BoxConstraints(minWidth:140,maxWidth:240),padding:const EdgeInsets.only(left:14,right:2),
         decoration:BoxDecoration(color:c.activeId==id?Theme.of(context).colorScheme.surface:null,border:Border(bottom:BorderSide(color:c.activeId==id?photoYellow:Colors.transparent,width:3))),
         child:Row(mainAxisSize:MainAxisSize.min,children:[Flexible(child:Text(c.data.documents[id]!.title,maxLines:1,overflow:TextOverflow.ellipsis,style:const TextStyle(fontSize:12))),
@@ -174,7 +174,7 @@ class _WorkspaceScreenState extends State<WorkspaceScreen> with WidgetsBindingOb
     final input=TextEditingController();var paper=c.settings['defaultPaper'] as String? ?? 'A4',landscape=false;
     await panel<void>(context,'파일 만들기',(ctx)=>StatefulBuilder(builder:(context,set)=>Column(children:[
       TextField(controller:input,autofocus:true,decoration:const InputDecoration(labelText:'파일 이름')),
-      const SizedBox(height:12),Row(children:[Expanded(child:DropdownButtonFormField<String>(initialValue:paper,items:[for(final p in ['A4','A5','16:9'])DropdownMenuItem(value:p,child:Text(p))],onChanged:(v)=>set(()=>paper=v!))),
+      const SizedBox(height:12),Row(children:[Expanded(child:DropdownButtonFormField<String>(initialValue:paper,items:[for(final p in ['A4','A5','16:9'])DropdownMenuItem(value:p,child:Text(p))],onChanged:(v)=>set((){paper=v!;landscape=paper=='16:9';}))),
         const SizedBox(width:16),IconButton(tooltip:landscape?'가로':'세로',onPressed:()=>set(()=>landscape=!landscape),icon:Icon(landscape?Icons.crop_landscape:Icons.crop_portrait))]),
       const SizedBox(height:20),Align(alignment:Alignment.centerRight,child:FilledButton(onPressed:(){
         var size=switch(paper){'A5'=>const Size(419.53,595.28),'16:9'=>const Size(960,540),_=>const Size(595.28,841.89)};
@@ -222,7 +222,7 @@ class _WorkspaceScreenState extends State<WorkspaceScreen> with WidgetsBindingOb
         final selected=await _selectImportPages(all!);if(selected==null||selected.isEmpty||!mounted)continue;
         if(insert&&c.active!=null){if(c.locked)return;c.checkpoint();c.active!.pages.insertAll(c.pageIndex()+1,selected);c.changed();}
         else c.addDocument(file.name,pages:selected);
-      }else await run('가져오기',()async{await transfer!.import(file.name,file.bytes,insert:insert);});
+      }else await run('가져오기',()async{final doc=await transfer!.import(file.name,file.bytes,insert:insert);if(mounted&&doc?.metadata['importNotice'] is String)ScaffoldMessenger.of(context).showSnackBar(SnackBar(content:Text(doc!.metadata['importNotice'])));});
     }
   }
   Future<List<NotePage>?> _selectImportPages(List<NotePage> pages) async {
@@ -288,7 +288,7 @@ class _WorkspaceScreenState extends State<WorkspaceScreen> with WidgetsBindingOb
       Row(children:[Expanded(child:DropdownButtonFormField<BackgroundKind>(initialValue:background,decoration:const InputDecoration(labelText:'배경'),items:[for(final b in BackgroundKind.values)DropdownMenuItem(value:b,child:Text(backgroundNames[b.index]))],onChanged:(v)=>set(()=>background=v!))),
         const SizedBox(width:12),IconButton(tooltip:'배경색',icon:Icon(Icons.palette_outlined,color:Color(color)==Colors.white?null:Color(color)),onPressed:()async{final v=await colorPanel(context,c,initial:color);if(v!=null)set(()=>color=v);})]),
       const SizedBox(height:12),DropdownButtonFormField<TextLayout>(initialValue:layout,decoration:const InputDecoration(labelText:'텍스트 레이아웃'),items:[for(final l in TextLayout.values)DropdownMenuItem(value:l,child:Text(['자유 텍스트 상자','제목 + 본문','본문만','2단 본문'][l.index]))],onChanged:(v)=>set(()=>layout=v!)),
-      const SizedBox(height:12),Row(children:[Expanded(child:DropdownButtonFormField<String>(initialValue:paper,decoration:const InputDecoration(labelText:'용지 크기'),items:[for(final p in ['유지','A4','A5','16:9'])DropdownMenuItem(value:p,child:Text(p))],onChanged:(v)=>set(()=>paper=v!))),
+      const SizedBox(height:12),Row(children:[Expanded(child:DropdownButtonFormField<String>(initialValue:paper,decoration:const InputDecoration(labelText:'용지 크기'),items:[for(final p in ['유지','A4','A5','16:9'])DropdownMenuItem(value:p,child:Text(p))],onChanged:(v)=>set((){paper=v!;landscape=paper=='16:9';}))),
         IconButton(tooltip:'방향',onPressed:()=>set(()=>landscape=!landscape),icon:Icon(landscape?Icons.crop_landscape:Icons.crop_portrait))]),
       Row(children:[Expanded(child:RadioListTile<bool>(title:const Text('비율 유지'),value:false,groupValue:fill,onChanged:(v)=>set(()=>fill=v!))),Expanded(child:RadioListTile<bool>(title:const Text('채우기'),value:true,groupValue:fill,onChanged:(v)=>set(()=>fill=v!)))]),
       SwitchListTile(title:const Text('전체 페이지'),value:all,onChanged:(v)=>set(()=>all=v)),

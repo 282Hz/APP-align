@@ -170,7 +170,7 @@ class PdfService {
   Future<void> trim({Set<String> keep=const {}}) async {
     _images.clear();_bytes=0;_textCache.clear();
     for(final hash in _documents.keys.toList()) {
-      if(!keep.contains(hash)&&(_leases[hash]??0)==0&&!_pending.keys.any((k)=>k.startsWith('$hash:'))){final f=_documents.remove(hash)!;final d=await f;await d.dispose();}
+      if(!keep.contains(hash)&&(_leases[hash]??0)==0&&!_pending.keys.any((k)=>k.startsWith('$hash:'))){final f=_documents.remove(hash)!;_recent.remove(hash);_leases.remove(hash);final d=await f;await d.dispose();}
     }
   }
   Future<void> dispose()=>trim();

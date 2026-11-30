@@ -203,7 +203,7 @@ class InkStroke {
 
 class PageObject {
   String id, kind, text, shape;
-  String? asset, groupId;
+  String? asset, groupId, fontFamily;
   double x, y, width, height, rotation, fontSize, lineWidth;
   int color;
   String align;
@@ -211,6 +211,7 @@ class PageObject {
   PageObject({
     String? id,
     this.kind = 'text',
+    this.fontFamily,
     this.text = '',
     this.shape = 'rectangle',
     this.asset,
@@ -233,6 +234,7 @@ class PageObject {
     'text': text,
     'shape': shape,
     'asset': asset,
+    'fontFamily': fontFamily,
     'group': groupId,
     'x': x,
     'y': y,
@@ -257,6 +259,7 @@ class PageObject {
     text: j['text'] ?? '',
     shape: j['shape'] ?? 'rectangle',
     asset: j['asset'],
+    fontFamily: j['fontFamily'],
     groupId: j['group'],
     x: number(j['x']),
     y: number(j['y']),
@@ -572,18 +575,21 @@ class WorkspaceData {
     final ids = nodes.map((n) => n.id).toSet();
     if (ids.length != nodes.length) throw const FormatException('중복 항목 ID');
     final byId = {for (final n in nodes) n.id: n};
+    final completed=<String>{};
     for (final n in nodes) {
+      if(!n.x.isFinite||!n.y.isFinite||!n.size.isFinite||n.size<=0||!n.rotation.isFinite)throw const FormatException('잘못된 폴더 좌표');
       if (n.parentId != null &&
           (byId[n.parentId] == null || !byId[n.parentId]!.isFolder))
         throw const FormatException('잘못된 상위 폴더');
       if (n.documentId != null && !documents.containsKey(n.documentId))
         throw const FormatException('문서 누락');
-      final seen = <String>{n.id};
-      String? p = n.parentId;
-      while (p != null) {
+      final seen = <String>{};
+      String? p = n.id;
+      while (p != null&&!completed.contains(p)) {
         if (!seen.add(p)) throw const FormatException('폴더 순환');
         p = byId[p]?.parentId;
       }
+      completed.addAll(seen);
     }
     for (final d in documents.values) {
       if (d.pages.isEmpty) throw const FormatException('빈 문서');
@@ -595,6 +601,8 @@ class WorkspaceData {
             p.width <= 0 ||
             p.height <= 0)
           throw const FormatException('잘못된 용지');
+        for(final o in p.objects)if(!o.x.isFinite||!o.y.isFinite||!o.width.isFinite||!o.height.isFinite||o.width<=0||o.height<=0||!o.rotation.isFinite)throw const FormatException('잘못된 객체 좌표');
+        for(final s in p.strokes){if(!s.width.isFinite||s.width<=0||s.points.any((p)=>!p.x.isFinite||!p.y.isFinite||!p.p.isFinite))throw const FormatException('잘못된 필기 좌표');}
       }
     }
   }

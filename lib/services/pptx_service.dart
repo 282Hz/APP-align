@@ -33,6 +33,7 @@ class PptxService {
       final ids=<String,int>{};
       String xfrm(double x,double y,double w,double h,{double rotation=0})=>'<a:xfrm rot="${(rotation*180/math.pi*60000).round()}"><a:off x="${_emu(x)}" y="${_emu(y)}"/><a:ext cx="${_emu(w)}" cy="${_emu(h)}"/></a:xfrm>';
       void picture(String file,Uint8List bytes,double x,double y,double w,double h,{double rotation=0,String? objectId}) {
+        if(bytes.length>2&&bytes[0]==255&&bytes[1]==216)file=file.replaceAll('.png','.jpg');
         final id=nextId++,rid='rId${rels.length+1}';binary('ppt/media/$file',bytes);rels.add(_rel(rid,'image','../media/$file'));
         if(objectId!=null)ids[objectId]=id;
         shapes.add('<p:pic><p:nvPicPr><p:cNvPr id="$id" name="${escapeXml(objectId??file)}"/><p:cNvPicPr/><p:nvPr/></p:nvPicPr><p:blipFill><a:blip r:embed="$rid"/><a:stretch><a:fillRect/></a:stretch></p:blipFill><p:spPr>${xfrm(x,y,w,h,rotation:rotation)}<a:prstGeom prst="rect"><a:avLst/></a:prstGeom></p:spPr></p:pic>');
@@ -45,7 +46,7 @@ class PptxService {
         final name=escapeXml(o.id),x=xfrm(o.x,o.y,o.width,o.height,rotation:o.rotation);
         final geom=switch(o.shape){'circle'=>'ellipse','triangle'=>'triangle','star'=>'star5','hexagon'=>'hexagon','polygon'=>'pentagon','arrow'=>'rightArrow',_=>'rect'};
         final style=o.kind=='mask'?'<a:solidFill><a:srgbClr val="FFFFFF"/></a:solidFill><a:ln><a:noFill/></a:ln>':o.kind=='shape'?'<a:noFill/><a:ln w="${_emu(o.lineWidth)}"><a:solidFill><a:srgbClr val="${_color(o.color)}"/></a:solidFill></a:ln>':'<a:noFill/><a:ln><a:noFill/></a:ln>';
-        final paragraphs=o.text.split('\n').map((line)=>'<a:p><a:pPr algn="${o.align=='center'?'ctr':o.align=='right'?'r':'l'}"/><a:r><a:rPr lang="ko-KR" sz="${(o.fontSize*100).round()}"><a:solidFill><a:srgbClr val="${_color(o.color)}"/></a:solidFill><a:latin typeface="Malgun Gothic"/><a:ea typeface="Malgun Gothic"/></a:rPr><a:t>${escapeXml(line)}</a:t></a:r><a:endParaRPr lang="ko-KR"/></a:p>').join();
+        final paragraphs=o.text.split('\n').map((line)=>'<a:p><a:pPr algn="${o.align=='center'?'ctr':o.align=='right'?'r':'l'}"/><a:r><a:rPr lang="ko-KR" sz="${(o.fontSize*100).round()}"><a:solidFill><a:srgbClr val="${_color(o.color)}"/></a:solidFill><a:latin typeface="${escapeXml(o.fontFamily??'Malgun Gothic')}"/><a:ea typeface="${escapeXml(o.fontFamily??'Malgun Gothic')}"/></a:rPr><a:t>${escapeXml(line)}</a:t></a:r><a:endParaRPr lang="ko-KR"/></a:p>').join();
         shapes.add('<p:sp><p:nvSpPr><p:cNvPr id="$id" name="$name"/><p:cNvSpPr txBox="${o.kind=='text'?1:0}"/><p:nvPr/></p:nvSpPr><p:spPr>$x<a:prstGeom prst="$geom"><a:avLst/></a:prstGeom>$style</p:spPr>${o.kind=='text'?'<p:txBody><a:bodyPr wrap="square"/><a:lstStyle/>$paragraphs</p:txBody>':''}</p:sp>');
       }
       for(final ink in page.strokes) {
@@ -124,12 +125,44 @@ class PptxService {
         final xfrm=element.descendants.whereType<XmlElement>().where((e)=>e.name.local=='xfrm').firstOrNull;
         final off=xfrm?.childElements.where((e)=>e.name.local=='off').firstOrNull,ext=xfrm?.childElements.where((e)=>e.name.local=='ext').firstOrNull;
         double attr(XmlElement? e,String a,double fallback)=>(double.tryParse(e?.getAttribute(a)??'')??fallback)/12700;
-        final x=attr(off,'x',0),y=attr(off,'y',0),w=attr(ext,'cx',3175000),h=attr(ext,'cy',1143000);
+        var x=attr(off,'x',0),y=attr(off,'y',0),w=attr(ext,'cx',3175000),h=attr(ext,'cy',1143000);
+        var inheritedScale=1.0,rotation=(double.tryParse(xfrm?.getAttribute('rot')??'0')??0)/60000*math.pi/180;
+        for(final ancestor in element.ancestors.whereType<XmlElement>().where((e)=>e.name.local=='grpSp')){
+          final properties=ancestor.childElements.where((e)=>e.name.local=='grpSpPr').firstOrNull;
+          final transform=properties?.childElements.where((e)=>e.name.local=='xfrm').firstOrNull;
+          if(transform==null)continue;
+          XmlElement? child(String name)=>transform.childElements.where((e)=>e.name.local==name).firstOrNull;
+          final gx=attr(child('off'),'x',0),gy=attr(child('off'),'y',0),gw=attr(child('ext'),'cx',12700),gh=attr(child('ext'),'cy',12700);
+          final cx=attr(child('chOff'),'x',0),cy=attr(child('chOff'),'y',0),cw=attr(child('chExt'),'cx',12700),ch=attr(child('chExt'),'cy',12700);
+          if(cw<=0||ch<=0)continue;
+          final sx=gw/cw,sy=gh/ch;inheritedScale*=math.sqrt(sx.abs()*sy.abs());
+          x=gx+(x-cx)*sx;y=gy+(y-cy)*sy;w*=sx.abs();h*=sy.abs();
+          final angle=(double.tryParse(transform.getAttribute('rot')??'0')??0)/60000*math.pi/180;
+          if(angle!=0){final dx=x+w/2-(gx+gw/2),dy=y+h/2-(gy+gh/2);x=gx+gw/2+dx*math.cos(angle)-dy*math.sin(angle)-w/2;y=gy+gh/2+dx*math.sin(angle)+dy*math.cos(angle)-h/2;rotation+=angle;}
+        }
+        final custom=element.descendants.whereType<XmlElement>().where((e)=>e.name.local=='custGeom').firstOrNull;
+        if(custom!=null){
+          final colorElement=element.descendants.whereType<XmlElement>().where((e)=>e.name.local=='srgbClr').firstOrNull;
+          final line=element.descendants.whereType<XmlElement>().where((e)=>e.name.local=='ln').firstOrNull;
+          final color=0xff000000|(int.tryParse(colorElement?.getAttribute('val')??'29333D',radix:16)??0x29333d);
+          for(final path in custom.descendants.whereType<XmlElement>().where((e)=>e.name.local=='path')){
+            final pw=double.tryParse(path.getAttribute('w')??'')??12700,ph=double.tryParse(path.getAttribute('h')??'')??12700;if(pw<=0||ph<=0)continue;
+            final points=<InkPoint>[];
+            for(final command in path.childElements){
+              final values=command.childElements.where((e)=>e.name.local=='pt').toList();
+              for(final point in values){final px=(double.tryParse(point.getAttribute('x')??'0')??0)/pw*w-w/2,py=(double.tryParse(point.getAttribute('y')??'0')??0)/ph*h-h/2;
+                points.add(InkPoint(x+w/2+px*math.cos(rotation)-py*math.sin(rotation),y+h/2+px*math.sin(rotation)+py*math.cos(rotation),.5,points.length));}
+              if(command.name.local=='close'&&points.isNotEmpty)points.add(points.first);
+            }
+            if(points.isNotEmpty)page.strokes.add(InkStroke(tool:InkTool.pen,color:color,width:(double.tryParse(line?.getAttribute('w')??'25400')??25400)/12700*inheritedScale,points:points));
+          }continue;
+        }
+
         if(element.name.local=='pic') {
           final blip=element.descendants.whereType<XmlElement>().where((e)=>e.name.local=='blip').firstOrNull;
           final ref=rels[blip?.getAttribute('embed',namespace:_r)];if(ref==null)continue;
           final data=files[normalizePart(parent,ref)];if(data==null)continue;
-          final hash=await store.putBlob(data);page.objects.add(PageObject(kind:'image',asset:hash,x:x,y:y,width:w,height:h));
+          final hash=await store.putBlob(data);page.objects.add(PageObject(kind:'image',asset:hash,x:x,y:y,width:w,height:h,rotation:rotation));
         }else{
           final paragraphs=element.descendants.whereType<XmlElement>().where((e)=>e.name.local=='p'&&e.name.namespaceUri==_a);
           final text=paragraphs.map((p)=>p.descendants.whereType<XmlElement>().where((e)=>e.name.local=='t').map((e)=>e.innerText).join()).join('\n');
@@ -137,8 +170,8 @@ class PptxService {
           final run=element.descendants.whereType<XmlElement>().where((e)=>e.name.local=='rPr').firstOrNull;
           final color=element.descendants.whereType<XmlElement>().where((e)=>e.name.local=='srgbClr').firstOrNull;
           page.objects.add(PageObject(kind:text.isNotEmpty?'text':'shape',text:text,shape:geom?.getAttribute('prst')=='ellipse'?'circle':'rectangle',x:x,y:y,width:w,height:h,
-            fontSize:(double.tryParse(run?.getAttribute('sz')??'')??1800)/100,color:0xff000000|(int.tryParse(color?.getAttribute('val')??'29333D',radix:16)??0x29333d),
-            rotation:(double.tryParse(xfrm?.getAttribute('rot')??'0')??0)/60000*math.pi/180));
+            fontSize:(double.tryParse(run?.getAttribute('sz')??'')??1800)/100*inheritedScale,color:0xff000000|(int.tryParse(color?.getAttribute('val')??'29333D',radix:16)??0x29333d),
+            rotation:rotation));
         }
       }
       final notes=rels.values.where((v)=>v.contains('notesSlide')).firstOrNull;
