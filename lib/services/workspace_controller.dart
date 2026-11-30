@@ -97,8 +97,9 @@ class WorkspaceController extends ChangeNotifier {
   List<WorkspaceNode> children(String? id)=>data.nodes.where((n)=>n.parentId==id).toList();
   List<WorkspaceNode> descendants(String id) {
     final result=<WorkspaceNode>[],pending=[id],seen=<String>{};
+    final index=<String?,List<WorkspaceNode>>{};for(final n in data.nodes){index.putIfAbsent(n.parentId,()=>[]).add(n);}
     while(pending.isNotEmpty){final p=pending.removeLast();if(!seen.add(p))continue;
-      final direct=children(p);result.addAll(direct);pending.addAll(direct.where((v)=>v.isFolder).map((v)=>v.id));}
+      final direct=index[p]??<WorkspaceNode>[];result.addAll(direct);pending.addAll(direct.where((v)=>v.isFolder).map((v)=>v.id));}
     return result;
   }
   bool canReparent(String id,String? target) => id!=target&&!descendants(id).any((n)=>n.id==target)&&(target==null||node(target)?.isFolder==true);
@@ -123,13 +124,13 @@ class WorkspaceController extends ChangeNotifier {
   WorkspaceNode addFolder(String name,{NodeShape shape=NodeShape.folder,int color=0xfff2d34f,List<String>? tags,String? parent}) {
     final p=parent??folderId;final base=node(p)?.position??const Offset(500,450);
     final n=WorkspaceNode(name:name,parentId:p,shape:shape,color:color,tags:tags,
-      x:base.dx+240,y:base.dy+children(p).length*140);
+      x:base.dx+(p==null?0:240),y:base.dy+children(p).length*140);
     data.nodes.add(n);changed();return n;
   }
   NoteDocument addDocument(String name,{double width=595.28,double height=841.89,List<NotePage>? pages}) {
     final doc=NoteDocument(title:name,pages:pages??[NotePage(width:width,height:height)]);
     data.documents[doc.id]=doc;final base=node(folderId)?.position??const Offset(500,450);
-    data.nodes.add(WorkspaceNode(name:name,documentId:doc.id,parentId:folderId,x:base.dx+240,
+    data.nodes.add(WorkspaceNode(name:name,documentId:doc.id,parentId:folderId,x:base.dx+(folderId==null?0:240),
       y:base.dy+children(folderId).length*140,color:0xffa8d8ed));openDocument(doc.id);return doc;
   }
   void renameNode(WorkspaceNode n,String name){n.name=name;n.modified=DateTime.now().millisecondsSinceEpoch;
@@ -148,7 +149,7 @@ class WorkspaceController extends ChangeNotifier {
       clone.parentId=mapping[n.parentId]??n.parentId;
       if(n.id==id)clone.name='${n.name} 복사';
       if(n.documentId!=null){final doc=NoteDocument.fromJson(data.documents[n.documentId]!.toJson())..id=newId();
-        doc.title=clone.name;clone.documentId=doc.id;data.documents[doc.id]=doc;}
+        doc.pages=doc.pages.map((p){final copy=p.duplicate();copy.bookmark=p.bookmark;return copy;}).toList();doc.title=clone.name;clone.documentId=doc.id;data.documents[doc.id]=doc;}
       data.nodes.add(clone);
     }changed();
   }

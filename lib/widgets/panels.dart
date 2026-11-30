@@ -36,9 +36,9 @@ class ToolButton extends StatelessWidget {
   final bool selected;
   final VoidCallback? onTap,onLongPress;
   final double size;
-  const ToolButton({super.key,required this.label,required this.icon,this.selected=false,this.onTap,this.onLongPress,this.size=48});
+  const ToolButton({super.key,required this.label,required this.icon,this.selected=false,this.onTap,this.onLongPress,this.size=0});
   @override Widget build(BuildContext context)=>Semantics(label:label,button:true,selected:selected,
-    child:SizedBox(width:size,height:size,child:Material(color:selected?photoYellow:Theme.of(context).colorScheme.surface,
+    child:SizedBox(width:size>0?size:ToolSizing.of(context),height:size>0?size:ToolSizing.of(context),child:Material(color:selected?photoYellow:Theme.of(context).colorScheme.surface,
       borderRadius:BorderRadius.circular(14),child:InkWell(borderRadius:BorderRadius.circular(14),onTap:onTap,onLongPress:onLongPress,
         child:Tooltip(message:label,child:Icon(icon,color:selected?graphite:null,size:22))))));
 }
@@ -79,4 +79,11 @@ Future<int?> colorPanel(BuildContext context,WorkspaceController c,{int? initial
   Future<void>.delayed(const Duration(milliseconds:400),hex.dispose);
   if(result!=null){final recent=List<int>.from(c.settings['recentColors']??[])..remove(result);recent.insert(0,result);c.setting('recentColors',recent.take(math.min(8,recent.length)).toList());}
   return result;
+}
+
+class ToolSizing extends InheritedWidget {
+  final double size;
+  const ToolSizing({super.key,required this.size,required super.child});
+  static double of(BuildContext context)=>context.dependOnInheritedWidgetOfExactType<ToolSizing>()?.size??48;
+  @override bool updateShouldNotify(covariant ToolSizing oldWidget)=>oldWidget.size!=size;
 }

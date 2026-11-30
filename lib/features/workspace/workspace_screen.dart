@@ -50,6 +50,7 @@ class _WorkspaceScreenState extends State<WorkspaceScreen> with WidgetsBindingOb
         final width=box.maxWidth,narrow=width<600;
         final bLevel=c.session['bLevel'] as int? ?? 0;
         final bWidth=bLevel==0?80.0:bLevel==1?math.min(width*.42,280.0):math.min(width*.78,620.0);
+        final toolSize=(c.settings['toolSize'] as num?)?.toDouble()??48;
         final bEnabled=c.bVisible&&!searching&&!presenting;
         return Stack(children:[
           Positioned.fill(child:presenting&&c.active!=null?PresentationView(controller:c,pdf:widget.pdf,onExit:(){c.state('laser',false);setState(()=>presenting=false);}):
@@ -60,9 +61,9 @@ class _WorkspaceScreenState extends State<WorkspaceScreen> with WidgetsBindingOb
             child:ToolButton(label:'B창',icon:Icons.view_sidebar_outlined,onTap:()=>c.state('bVisible',true))),
           if(c.inDocuments&&!presenting&&!searching)AnimatedPositioned(duration:motion,curve:Curves.easeOutCubic,
             right:c.leftHand?null:(chrome?12:-70),left:c.leftHand?(chrome?12:-70):null,top:12,bottom:100,
-            width:56,child:_toolbar()),
+            width:toolSize+8,child:_toolbar()),
           if(c.inDocuments&&!presenting&&!searching)AnimatedPositioned(duration:motion,left:narrow?8:100,right:90,
-            bottom:chrome?12:-75,height:56,child:_specialTabs()),
+            bottom:chrome?12:-90,height:toolSize+8,child:_specialTabs()),
           if(!presenting&&!searching)Positioned(bottom:12,left:c.leftHand?12:null,right:c.leftHand?null:12,child:_addButton()),
           if(!chrome&&!presenting)Positioned(left:0,right:0,bottom:0,height:20,child:GestureDetector(behavior:HitTestBehavior.translucent,onVerticalDragUpdate:(_)=>setState(()=>chrome=true),onTap:()=>setState(()=>chrome=true))),
           if(!chrome&&!presenting)Positioned(left:c.leftHand?0:null,right:c.leftHand?null:0,top:0,bottom:60,width:16,child:GestureDetector(behavior:HitTestBehavior.translucent,onHorizontalDragUpdate:(_)=>setState(()=>chrome=true))),
@@ -130,7 +131,7 @@ class _WorkspaceScreenState extends State<WorkspaceScreen> with WidgetsBindingOb
     ToolButton(label:'도형',icon:Icons.category_outlined,selected:c.tool==InkTool.shape,onTap:()=>c.setTool(InkTool.shape),onLongPress:_shapes),
     ToolButton(label:'글자',icon:Icons.text_fields,selected:c.tool==InkTool.text,onTap:()=>c.setTool(InkTool.text)),
     ToolButton(label:'Figure 영역',icon:Icons.crop_free,selected:c.tool==InkTool.figure,onTap:()=>c.setTool(InkTool.figure)),
-    SizedBox(width:48,height:48,child:IconButton(tooltip:'색상',onPressed:()async{final v=await colorPanel(context,c);if(v!=null)c.setting('color',v);},icon:Container(width:23,height:23,decoration:BoxDecoration(color:Color(c.color),shape:BoxShape.circle,border:Border.all(color:Colors.black26))))),
+    SizedBox(width:ToolSizing.of(context),height:ToolSizing.of(context),child:IconButton(tooltip:'색상',onPressed:()async{final v=await colorPanel(context,c);if(v!=null)c.setting('color',v);},icon:Container(width:23,height:23,decoration:BoxDecoration(color:Color(c.color),shape:BoxShape.circle,border:Border.all(color:Colors.black26))))),
     ToolButton(label:'굵기',icon:Icons.line_weight,onTap:_width),
     ToolButton(label:'글씨 보정',icon:Icons.auto_awesome,selected:c.settings['smooth']!=false,onTap:()=>c.setting('smooth',c.settings['smooth']==false)),
     ToolButton(label:'갈고리 제거',icon:Icons.rounded_corner,selected:c.settings['dehook']!=false,onTap:()=>c.setting('dehook',c.settings['dehook']==false)),
@@ -183,6 +184,7 @@ class _WorkspaceScreenState extends State<WorkspaceScreen> with WidgetsBindingOb
   void _pens()=>panel<void>(context,'펜',(ctx)=>Wrap(spacing:8,children:[for(final p in [InkTool.pen,InkTool.fountain,InkTool.pencil,InkTool.brush,InkTool.crayon])TextButton.icon(onPressed:(){c.setTool(p);Navigator.pop(ctx);},icon:Icon(_penIcon(p)),label:Text(toolNames[p.index]))]));
   void _highlighter()=>panel<void>(context,'형광펜 · 밑줄',(ctx)=>Column(children:[
     Row(mainAxisAlignment:MainAxisAlignment.spaceEvenly,children:[for(final tool in [InkTool.highlighter,InkTool.underline])TextButton(onPressed:()=>c.setTool(tool),child:Text(toolNames[tool.index]))]),
+    Row(mainAxisAlignment:MainAxisAlignment.spaceEvenly,children:[for(final fill in {'full':'전체','middle':'중간','bottom':'아래쪽'}.entries)TextButton(onPressed:()=>c.setting('highlightFill',fill.key),child:Text(fill.value))]),
     for(final mode in {'free':'자유형','straight':'직선 보정','text':'텍스트 맞춤'}.entries)ListTile(title:Text(mode.value),onTap:(){c.setting('highlightMode',mode.key);Navigator.pop(ctx);})]));
   void _shapes()=>panel<void>(context,'도형',(ctx)=>Wrap(spacing:8,runSpacing:8,children:[for(final s in {'line':'직선','arrow':'화살표','rectangle':'사각형','circle':'원','triangle':'삼각형','star':'별','polygon':'다각형','hexagon':'육각형'}.entries)TextButton(onPressed:(){c.setting('shape',s.key);c.setTool(InkTool.shape);Navigator.pop(ctx);},child:Text(s.value))]));
   void _width(){var value=c.width;panel<void>(context,'굵기',(ctx)=>StatefulBuilder(builder:(context,set)=>Column(children:[
@@ -200,6 +202,7 @@ class _WorkspaceScreenState extends State<WorkspaceScreen> with WidgetsBindingOb
     for(final entry in {'dark':'다크 모드','night':'문서 야간 보기','leftHand':'왼손잡이','autoHide':'자동 숨김','smooth':'글씨 보정','dehook':'갈고리 제거','palmRejection':'손바닥 방지'}.entries)
       SwitchListTile(title:Text(entry.value),value:entry.key=='autoHide'||entry.key=='smooth'||entry.key=='dehook'||entry.key=='palmRejection'?c.settings[entry.key]!=false:c.settings[entry.key]==true,
         onChanged:(v){c.setting(entry.key,v);set((){});}),
+    ListTile(title:const Text('도구 크기'),trailing:DropdownButton<double>(value:(c.settings['toolSize'] as num?)?.toDouble()??48,items:const [DropdownMenuItem(value:48,child:Text('기본')),DropdownMenuItem(value:56,child:Text('크게')),DropdownMenuItem(value:64,child:Text('더 크게'))],onChanged:(v){c.setting('toolSize',v);set((){});})),
     ListTile(title:const Text('B창 크기'),trailing:DropdownButton<int>(value:c.session['bLevel']??0,items:const [DropdownMenuItem(value:0,child:Text('작은')),DropdownMenuItem(value:1,child:Text('큰')),DropdownMenuItem(value:2,child:Text('대왕'))],onChanged:(v){c.state('bLevel',v);set((){});})),
     ListTile(title:const Text('기본 용지'),trailing:DropdownButton<String>(value:c.settings['defaultPaper']??'A4',items:[for(final p in ['A4','A5','16:9'])DropdownMenuItem(value:p,child:Text(p))],onChanged:(v){c.setting('defaultPaper',v);set((){});})),
     ListTile(title:const Text('기본 글꼴'),subtitle:Text(c.settings['fontFamily']??'시스템'),onTap:()async{final value=await askText(context,'기본 글꼴',value:c.settings['fontFamily']??'',label:'설치된 글꼴 이름');if(value!=null){c.setting('fontFamily',value);set((){});}}),

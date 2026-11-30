@@ -46,13 +46,14 @@ class _MindmapViewState extends State<MindmapView> with SingleTickerProviderStat
   String? _focused;
   bool _initialized=false;
   Size viewport=Size.zero;
-  @override void initState(){super.initState();camera=AnimationController(vsync:this,duration:motion)..addListener((){if(tween!=null)transform.value=tween!.value;});
+  @override void initState(){super.initState();camera=AnimationController(vsync:this,duration:motion)..addListener((){if(tween!=null){transform.value=tween!.value;if(mounted)setState((){});}});
     final saved=c.session['camera'] as List?;
-    if(saved?.length==16){transform.value=Matrix4.fromList(saved!.map((e)=>(e as num).toDouble()).toList());_initialized=true;}
+    if(saved?.length==16){transform.value=Matrix4.fromList(saved!.map((e)=>(e as num).toDouble()).toList());_initialized=true;_focused=c.folderId;}
+    camera.addStatusListener((status){if(status==AnimationStatus.completed)saveCamera();});
   }
   void focus(String? id) {
     c.focusFolder(id);_focused=id;
-    final n=c.node(id);if(n==null)return;
+    final n=c.node(id);if(n==null){final roots=c.children(null);final center=roots.isEmpty?const Offset(500,450):Offset(roots.map((n)=>n.x).reduce((a,b)=>a+b)/roots.length,roots.map((n)=>n.y).reduce((a,b)=>a+b)/roots.length);transform.value=Matrix4.identity()..translateByDouble(viewport.width/2-center.dx,viewport.height/2-center.dy,0,1);saveCamera();return;}
     final scale=transform.value.getMaxScaleOnAxis().clamp(.5,1.6);
     final target=Matrix4.identity()..translateByDouble(145-n.x*scale,viewport.height*.45-n.y*scale,0,1)..scaleByDouble(scale,scale,1,1);
     tween=Matrix4Tween(begin:transform.value,end:target).animate(CurvedAnimation(parent:camera,curve:Curves.easeOutCubic));camera.forward(from:0);
@@ -62,16 +63,16 @@ class _MindmapViewState extends State<MindmapView> with SingleTickerProviderStat
   @override Widget build(BuildContext context)=>LayoutBuilder(builder:(context,box){
     viewport=box.biggest;
     if(!_initialized){_initialized=true;transform.value=Matrix4.identity()..translateByDouble(-330,-230,0,1);}
-    if(c.folderId!=_focused&&c.folderId!=null){_focused=c.folderId;WidgetsBinding.instance.addPostFrameCallback((_) {if(mounted)focus(c.folderId);});}
+    if(c.folderId!=_focused){_focused=c.folderId;WidgetsBinding.instance.addPostFrameCallback((_) {if(mounted)focus(c.folderId);});}
     final free=c.session['freeExplore']==true,selected=c.folderId;
     final visible=free?c.data.nodes:c.data.nodes.where((n)=>n.id==selected||n.parentId==selected).toList();
     return Stack(children:[
       InteractiveViewer(transformationController:transform,boundaryMargin:const EdgeInsets.all(12000),constrained:false,
         minScale:.12,maxScale:4,interactionEndFrictionCoefficient:.00002,
-        onInteractionStart:(_){camera.stop();if(!free)c.state('freeExplore',true);},onInteractionEnd:(_)=>saveCamera(),
+        onInteractionUpdate:(_)=>setState((){}),onInteractionStart:(_){camera.stop();if(!free)c.state('freeExplore',true);},onInteractionEnd:(_)=>saveCamera(),
         child:SizedBox(width:12000,height:12000,child:Stack(clipBehavior:Clip.none,children:[
           Positioned.fill(child:CustomPaint(painter:ConnectionPainter(visible,selected))),
-          for(final n in visible)Positioned(key:ValueKey(n.id),left:n.x-n.size/2,top:n.y-n.size/2,
+          for(final n in visible.where((n){final rect=Rect.fromCenter(center:n.position,width:n.size+200,height:n.size+250);final a=transform.toScene(Offset.zero),b=transform.toScene(Offset(viewport.width,viewport.height));return rect.overlaps(Rect.fromPoints(a,b).inflate(180));}))Positioned(key:ValueKey(n.id),left:n.x-n.size/2,top:n.y-n.size/2,
             child:_MapNode(node:n,selected:n.id==selected,scale:()=>transform.value.getMaxScaleOnAxis(),
               onTap:(){if(n.isFolder){focus(n.id);}else{c.openDocument(n.documentId!);}},
               onStart:()=>c.checkpointMap(),onMove:(delta)=>c.moveNode(n.id,delta),
@@ -162,19 +163,22 @@ class NodePainter extends CustomPainter {
   @override bool shouldRepaint(covariant NodePainter old)=>old.shape!=shape||old.color!=color||old.file!=file;
 }
 class ConnectionPainter extends CustomPainter {
-  final List<WorkspaceNode> nodes;final String? selected;
-  ConnectionPainter(this.nodes,this.selected);
+  final List<WorkspaceNode> nodes;final String? selected;final int signature;
+  ConnectionPainter(this.nodes,this.selected):signature=Object.hashAll(nodes.map((n)=>Object.hash(n.id,n.parentId,n.x,n.y,n.size)));
   @override void paint(Canvas canvas,Size size) {
     final byId={for(final n in nodes)n.id:n};
+    final grid=<(int,int),List<WorkspaceNode>>{};for(final n in nodes){grid.putIfAbsent(((n.x/160).floor(),(n.y/160).floor()),()=>[]).add(n);}
     for(final n in nodes){final p=byId[n.parentId];if(p==null)continue;
       final a=p.position+Offset(p.size/2,0),b=n.position-Offset(n.size/2,0);var middle=(a.dx+b.dx)/2;
       // Detour around unrelated node bounds; the cost scales with visible nodes.
-      for(final obstacle in nodes){if(obstacle.id==p.id||obstacle.id==n.id)continue;
+      final gx=(middle/160).floor(),gy=((a.dy+b.dy)/320).floor();
+      final obstacles=[for(var x=gx-1;x<=gx+1;x++)for(var y=gy-1;y<=gy+1;y++)...?grid[(x,y)]];
+      for(final obstacle in obstacles){if(obstacle.id==p.id||obstacle.id==n.id)continue;
         final bounds=Rect.fromCenter(center:obstacle.position,width:obstacle.size+35,height:obstacle.size+65);
         if(bounds.contains(Offset(middle,(a.dy+b.dy)/2)))middle=bounds.right+28;}
       final path=Path()..moveTo(a.dx,a.dy)..cubicTo(middle,a.dy,middle,b.dy,b.dx,b.dy);
       canvas.drawPath(path,Paint()..color=opticalBlue.withValues(alpha:p.id==selected||n.id==selected? .95:.4)..style=PaintingStyle.stroke..strokeWidth=2);
     }
   }
-  @override bool shouldRepaint(covariant ConnectionPainter old)=>true;
+  @override bool shouldRepaint(covariant ConnectionPainter old)=>old.signature!=signature||old.selected!=selected;
 }

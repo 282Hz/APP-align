@@ -74,7 +74,7 @@ class PdfService {
     final hits=await _textCache.putIfAbsent(key,()async {
       final doc=await source(p.source!);final page=doc.pages[p.sourcePage];
       final text=await page.loadStructuredText();
-      if(text!=null&&text.fragments.isNotEmpty)return [for(final f in text.fragments)TextHit(f.text,f.bounds.toRect(page:page))];
+      if(text.fragments.isNotEmpty)return [for(final f in text.fragments)TextHit(f.text,f.bounds.toRect(page:page))];
       final cached=File('${store.root.path}/ocr-${p.source}-${p.sourcePage}.json');
       if(await cached.exists()){
         final data=jsonDecode(await cached.readAsString()) as List;

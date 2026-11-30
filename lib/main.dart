@@ -6,6 +6,7 @@ import 'features/workspace/workspace_screen.dart';
 import 'services/local_store.dart';
 import 'services/pdf_service.dart';
 import 'services/workspace_controller.dart';
+import 'widgets/panels.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -23,7 +24,8 @@ class AlignApp extends StatelessWidget {
   final PdfService? pdf;
   const AlignApp({super.key,required this.controller,this.pdf});
   @override Widget build(BuildContext context)=>ListenableBuilder(listenable:controller,builder:(context,_)=>MaterialApp(
-    title:'Align Notes',debugShowCheckedModeBanner:false,theme:alignTheme(false),darkTheme:alignTheme(true),
+    title:'Align Notes',debugShowCheckedModeBanner:false,
+    builder:(context,child)=>ToolSizing(size:(controller.settings['toolSize'] as num?)?.toDouble()??48,child:child!),theme:alignTheme(false),darkTheme:alignTheme(true),
     themeMode:controller.dark?ThemeMode.dark:ThemeMode.light,
     localizationsDelegates:GlobalMaterialLocalizations.delegates,supportedLocales:const [Locale('ko'),Locale('en')],locale:const Locale('ko'),
     home:WorkspaceScreen(controller:controller,pdf:pdf)));

@@ -31,7 +31,7 @@ class _PresentationViewState extends State<PresentationView> {
     Widget slide=LayoutBuilder(builder:(context,box)=>GestureDetector(behavior:HitTestBehavior.opaque,onTapUp:(d){
       if(c.laser){_show();return;}if(d.localPosition.dx<box.maxWidth*.3)previous();else next();_show();
     },child:Center(child:AspectRatio(aspectRatio:page.displayWidth/page.displayHeight,
-      child:RotatedBox(quarterTurns:page.quarterTurns,child:AnimatedSwitcher(duration:const Duration(milliseconds:250),child:PageSurface(key:ValueKey('${page.id}:$step'),
+      child:RotatedBox(quarterTurns:page.quarterTurns,child:AnimatedSwitcher(duration:const Duration(milliseconds:250),child:PageSurface(key:ValueKey(page.id),
         controller:c,documentId:doc.id,pageId:page.id,pdf:widget.pdf,presenting:true,effectStep:step)))))));
     Widget script=Material(color:Theme.of(context).colorScheme.surface,child:SingleChildScrollView(padding:const EdgeInsets.all(24),
       child:SelectableText(page.script,style:const TextStyle(fontSize:20,height:1.65))));

@@ -23,10 +23,16 @@ class PageSurface extends StatefulWidget {
     this.thumbnail=false,this.presenting=false,this.effectStep=999,this.onWriting});
   @override State<PageSurface> createState()=>_PageSurfaceState();
 }
-class _PageSurfaceState extends State<PageSurface> {
+class _PageSurfaceState extends State<PageSurface> with SingleTickerProviderStateMixin {
   WorkspaceController get c=>widget.controller;
   NotePage get page=>c.data.documents[widget.documentId]!.pages.firstWhere((p)=>p.id==widget.pageId);
   final live=ValueNotifier<int>(0);
+  late AnimationController effectAnimation,laserFade;
+  int transitionIndex=-1;bool transitionForward=true;
+  @override void initState(){super.initState();effectAnimation=AnimationController(vsync:this,duration:const Duration(milliseconds:300))..value=1..addListener((){live.value++;});laserFade=AnimationController(vsync:this,duration:const Duration(milliseconds:500))..value=1..addListener((){live.value++;});}
+  @override void didUpdateWidget(covariant PageSurface oldWidget){super.didUpdateWidget(oldWidget);
+    if(oldWidget.effectStep!=widget.effectStep){transitionForward=widget.effectStep>oldWidget.effectStep;transitionIndex=transitionForward?oldWidget.effectStep:widget.effectStep;effectAnimation.forward(from:0);}
+  }
   List<InkPoint> points=[];
   final selected=<String>{};
   InkStroke? draft;
@@ -40,8 +46,7 @@ class _PageSurfaceState extends State<PageSurface> {
   Future<dynamic>? _image;
   final laser=<Offset>[];
   Timer? laserTimer;
-  bool laserVisible=true;
-  @override void dispose(){live.dispose();laserTimer?.cancel();super.dispose();}
+  @override void dispose(){effectAnimation.dispose();laserFade.dispose();live.dispose();laserTimer?.cancel();super.dispose();}
   Offset local(Offset p)=>p/scale;
   bool accepts(PointerEvent e)=>!widget.thumbnail&&!widget.presenting&&!c.locked&&
     (e.kind==PointerDeviceKind.stylus||e.kind==PointerDeviceKind.invertedStylus||e.kind==PointerDeviceKind.mouse||c.settings['palmRejection']==false);
@@ -60,26 +65,20 @@ class _PageSurfaceState extends State<PageSurface> {
           Positioned.fill(child:CustomPaint(painter:PaperPainter(p,hide:c.hideBackground))),
           Positioned.fill(child:ValueListenableBuilder<int>(valueListenable:live,builder:(context,_,child)=>CustomPaint(
             painter:InkPainter(p,c,selected:selected,draft:draft,selection:points.map((p)=>p.offset).toList(),
-              scale:scale,guides:guides,effectStep:widget.effectStep,presenting:widget.presenting)))) ,
-          for(final o in p.objects.where((o)=>o.kind=='image'&&o.asset!=null&&_objectVisible(o)))
-            Positioned(left:o.x*scale,top:o.y*scale,width:o.width*scale,height:o.height*scale,
-              child:IgnorePointer(child:Transform.rotate(angle:o.rotation,child:widget.pdf==null?const SizedBox.shrink():Image.file(widget.pdf!.asset(o.asset!),fit:BoxFit.fill)))),
+              scale:scale,guides:guides,effectStep:widget.effectStep,presenting:widget.presenting,transitionIndex:transitionIndex,progress:effectAnimation.value,transitionForward:transitionForward)))) ,
+          for(final o in p.objects.where((o)=>o.kind=='image'&&o.asset!=null))
+            AnimatedBuilder(animation:effectAnimation,builder:(context,_){
+              final style=widget.presenting?objectAnimation(o,p,widget.effectStep,transitionIndex,effectAnimation.value,transitionForward):(true,1.0,0.0);
+              return Positioned(left:(o.x+style.$3)*scale,top:o.y*scale,width:o.width*scale,height:o.height*scale,
+                child:IgnorePointer(child:Opacity(opacity:style.$1?style.$2:0,child:Transform.rotate(angle:o.rotation,child:widget.pdf==null?const SizedBox.shrink():Image.file(widget.pdf!.asset(o.asset!),fit:BoxFit.fill)))));
+            }),
           if(!widget.thumbnail)Positioned.fill(child:IgnorePointer(child:ValueListenableBuilder<int>(valueListenable:live,builder:(context,_,child)=>CustomPaint(painter:LaserPainter(
-            List.of(laser),scale,laserVisible,c.settings['laserStyle']??'tail'))))),
+            List.of(laser),scale,laserFade.value,c.settings['laserStyle']??'tail'))))),
         ])))));
   });
-  bool _objectVisible(PageObject o) {
-    if(!widget.presenting)return true;
-    var visible=true;
-    final effects=page.effects;
-    for(var i=0;i<effects.length;i++)if(effects[i].objectId==o.id){
-      if(effects[i].kind==EffectKind.disappear){if(i<widget.effectStep)visible=false;}
-      else if(i>=widget.effectStep)visible=false;
-    }return visible;
-  }
   void _showLaser(Offset p) {
-    laserTimer?.cancel();laserVisible=true;laser.add(p);if(laser.length>36)laser.removeAt(0);live.value++;
-    laserTimer=Timer(const Duration(milliseconds:650),(){if(!mounted)return;laserVisible=false;live.value++;
+    laserTimer?.cancel();laserFade.stop();laserFade.value=1;laser.add(p);if(laser.length>36)laser.removeAt(0);live.value++;
+    laserTimer=Timer(const Duration(milliseconds:650),(){if(!mounted)return;laserFade.reverse(from:1);
       laserTimer=Timer(const Duration(milliseconds:500),(){if(mounted){laser.clear();live.value++;}});});
   }
   void _down(PointerDownEvent e) {
@@ -141,8 +140,8 @@ class _PageSurfaceState extends State<PageSurface> {
       if((stroke.tool==InkTool.highlighter||stroke.tool==InkTool.underline)&&c.settings['highlightMode']=='text'&&widget.pdf!=null){
         final hits=await (_text??=widget.pdf!.text(page).catchError((Object _)=><TextHit>[]));if(!mounted)return;
         if(stroke.points.isNotEmpty){final bounds=stroke.bounds.inflate(5);final lines=hits.where((h)=>h.rect.overlaps(bounds)).toList();
-          if(lines.isNotEmpty){c.checkpoint(widget.documentId);for(final hit in lines){final y=stroke.tool==InkTool.underline?hit.rect.bottom:hit.rect.center.dy;
-            page.strokes.add(InkStroke(tool:stroke.tool,color:stroke.color,width:stroke.tool==InkTool.underline?stroke.width:hit.rect.height,
+          if(lines.isNotEmpty){c.checkpoint(widget.documentId);for(final hit in lines){final fill=c.settings['highlightFill']??'full';final y=stroke.tool==InkTool.underline?hit.rect.bottom:fill=='bottom'?hit.rect.bottom-hit.rect.height*.18:hit.rect.center.dy;
+            page.strokes.add(InkStroke(tool:stroke.tool,color:stroke.color,width:stroke.tool==InkTool.underline?stroke.width:hit.rect.height*(fill=='full'?1.0:fill=='middle'? .5:.35),
               points:[InkPoint(hit.rect.left,y,.5,0),InkPoint(hit.rect.right,y,.5,1)]));}
             _reset();c.rememberTool();c.changed();return;}}}
       c.checkpoint(widget.documentId);page.strokes.add(stroke);c.rememberTool();
@@ -294,24 +293,25 @@ class PaperPainter extends CustomPainter {
 class InkPainter extends CustomPainter {
   final NotePage page;final WorkspaceController controller;
   final Set<String> selected;final InkStroke? draft;final List<Offset> selection,guides;
-  final double scale;final int effectStep;final bool presenting;
-  InkPainter(this.page,this.controller,{this.selected=const {},this.draft,this.selection=const [],this.scale=1,this.guides=const [],this.effectStep=999,this.presenting=false});
+  final double scale,progress;final int effectStep,transitionIndex;final bool presenting,transitionForward;
+  InkPainter(this.page,this.controller,{this.selected=const {},this.draft,this.selection=const [],this.scale=1,this.guides=const [],this.effectStep=999,this.presenting=false,this.progress=1,this.transitionIndex=-1,this.transitionForward=true});
   @override void paint(Canvas canvas,Size size) {
     canvas.save();canvas.scale(scale);
     for(final o in page.objects.where((o)=>o.kind=='mask'))canvas.drawRect(o.rect,Paint()..color=Color(page.paperColor));
     if(!controller.hideInk){for(final stroke in page.strokes)drawStroke(canvas,stroke);if(draft!=null)drawStroke(canvas,draft!);}
     for(final o in page.objects.where((o)=>o.kind!='mask')){
-      var visible=true;for(var i=0;i<page.effects.length&&presenting;i++)if(page.effects[i].objectId==o.id){
-        visible=page.effects[i].kind==EffectKind.disappear?i>=effectStep:i<effectStep;}
-      if(!visible)continue;
-      canvas.save();canvas.translate(o.rect.center.dx,o.rect.center.dy);canvas.rotate(o.rotation);canvas.translate(-o.width/2,-o.height/2);
+      final style=presenting?objectAnimation(o,page,effectStep,transitionIndex,progress,transitionForward):(true,1.0,0.0);
+      if(!style.$1||style.$2<=0)continue;
+      canvas.save();canvas.translate(style.$3,0);
+      canvas.saveLayer(o.rect.inflate(100),Paint()..color=Colors.white.withValues(alpha:style.$2));
+      canvas.translate(o.rect.center.dx,o.rect.center.dy);canvas.rotate(o.rotation);canvas.translate(-o.width/2,-o.height/2);
       if(o.kind=='text'){
         final text=TextPainter(text:TextSpan(text:o.text,style:TextStyle(color:Color(o.color),fontSize:o.fontSize,height:1.35,
           fontFamily:controller.settings['fontFamily'] as String?,fontFamilyFallback:const ['Malgun Gothic','Noto Sans CJK KR'])),
           textDirection:TextDirection.ltr,textAlign:switch(o.align){'center'=>TextAlign.center,'right'=>TextAlign.right,_=>TextAlign.left});
         text.layout(maxWidth:o.width);text.paint(canvas,Offset.zero);
       }else if(o.kind=='shape'){drawShape(canvas,o);}
-      canvas.restore();
+      canvas.restore();canvas.restore();
       if(selected.contains(o.id)&&!presenting){canvas.drawRect(o.rect.inflate(3),Paint()..color=photoYellow..style=PaintingStyle.stroke..strokeWidth=1.5/scale);}
     }
     if(!presenting)for(final s in page.strokes.where((s)=>selected.contains(s.id)))canvas.drawRect(s.bounds.inflate(3),Paint()..color=photoYellow..style=PaintingStyle.stroke..strokeWidth=1.5/scale);
@@ -332,7 +332,7 @@ class InkPainter extends CustomPainter {
       ..strokeCap=highlight?StrokeCap.square:StrokeCap.round..strokeJoin=StrokeJoin.round..style=PaintingStyle.stroke;
     if(highlight||stroke.tool==InkTool.underline){
       final path=Path()..moveTo(stroke.points.first.x,stroke.points.first.y);for(final p in stroke.points.skip(1))path.lineTo(p.x,p.y);
-      canvas.drawPath(path,pen..strokeWidth=highlight?math.max(8,stroke.width):stroke.width);return;
+      canvas.drawPath(path,pen..strokeWidth=stroke.width);return;
     }
     if(stroke.points.length==1){canvas.drawCircle(stroke.points.first.offset,stroke.width/2,pen..style=PaintingStyle.fill);return;}
     for(var i=1;i<stroke.points.length;i++){
@@ -360,12 +360,30 @@ class InkPainter extends CustomPainter {
   @override bool shouldRepaint(covariant InkPainter old)=>true;
 }
 class LaserPainter extends CustomPainter {
-  final List<Offset> points;final double scale;final bool visible;final String style;
-  LaserPainter(this.points,this.scale,this.visible,this.style);
+  final List<Offset> points;final double scale,opacity;final String style;
+  LaserPainter(this.points,this.scale,this.opacity,this.style);
   @override void paint(Canvas canvas,Size size){if(points.isEmpty)return;canvas.save();canvas.scale(scale);final end=points.last;
-    if(style=='ring'){canvas.drawCircle(end,20,Paint()..color=Colors.red.withValues(alpha:visible? .7:.1)..style=PaintingStyle.stroke..strokeWidth=3);}
-    else if(style=='dot'){canvas.drawCircle(end,5,Paint()..color=Colors.red.withValues(alpha:visible? .9:.1));}
-    else {for(var i=1;i<points.length;i++)canvas.drawLine(points[i-1],points[i],Paint()..color=Colors.red.withValues(alpha:(visible?1.0:.1)*i/points.length)..strokeWidth=3..strokeCap=StrokeCap.round);}
+    if(style=='ring'){canvas.drawCircle(end,20,Paint()..color=Colors.red.withValues(alpha:.7*opacity)..style=PaintingStyle.stroke..strokeWidth=3);}
+    else if(style=='dot'){canvas.drawCircle(end,5,Paint()..color=Colors.red.withValues(alpha:.9*opacity));}
+    else {for(var i=1;i<points.length;i++)canvas.drawLine(points[i-1],points[i],Paint()..color=Colors.red.withValues(alpha:opacity*i/points.length)..strokeWidth=3..strokeCap=StrokeCap.round);}
     canvas.restore();}
   @override bool shouldRepaint(covariant LaserPainter old)=>true;
+}
+
+(bool,double,double) objectAnimation(PageObject object,NotePage page,int step,int transition,double progress,bool forward) {
+  bool visible=true;double alpha=1,dx=0;
+  for(var i=0;i<page.effects.length;i++){
+    final effect=page.effects[i];if(effect.objectId!=object.id)continue;
+    final executed=i<step;
+    if(effect.kind==EffectKind.disappear)visible=!executed;
+    else if(effect.kind==EffectKind.move)dx=executed?40:0;
+    else visible=executed;
+    if(i==transition&&progress<1){
+      final t=forward?progress:1-progress;
+      if(effect.kind==EffectKind.fade){visible=true;alpha=t;}
+      if(effect.kind==EffectKind.disappear){visible=true;alpha=1-t;}
+      if(effect.kind==EffectKind.move){visible=true;dx=40*t;}
+    }
+  }
+  return (visible,alpha,dx);
 }

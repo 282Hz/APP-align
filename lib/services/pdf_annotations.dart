@@ -97,7 +97,7 @@ class PdfAnnotations {
   }
   int stroke(InkStroke s,double pageHeight) {
     final highlight=s.tool==InkTool.highlighter,underline=s.tool==InkTool.underline;
-    final width=highlight?math.max(s.width,8.0):s.width;
+    final width=s.width;
     var r=s.bounds.inflate(math.max(width,2));if(r.width<1||r.height<1)r=r.inflate(1);
     final pdfRect='${r.left} ${pageHeight-r.bottom} ${r.right} ${pageHeight-r.top}';
     final commands=StringBuffer('q ${rgb(s.color)} RG $width w 1 J 1 j ');

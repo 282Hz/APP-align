@@ -1,36 +1,81 @@
 import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
+
 import 'package:flutter/material.dart';
-import 'package:google_mlkit_text_recognition/google_mlkit_text_recognition.dart' as ml;
+import 'package:google_mlkit_text_recognition/google_mlkit_text_recognition.dart'
+    as ml;
 
 class OcrLine {
-  final String text;final Rect rect;
-  const OcrLine(this.text,this.rect);
+  final String text;
+  final Rect rect;
+  const OcrLine(this.text, this.rect);
 }
+
 /// Both engines run on device. Windows uses installed OS recognition languages;
 /// Android bundles the Korean/Latin ML Kit model with the application.
 class OcrService {
-  Future<List<OcrLine>> recognize(String path)async {
-    if(Platform.isAndroid){
-      final recognizer=ml.TextRecognizer(script:ml.TextRecognitionScript.korean);
-      try{final text=await recognizer.processImage(ml.InputImage.fromFilePath(path));
-        return [for(final block in text.blocks)for(final line in block.lines)OcrLine(line.text,line.boundingBox)];
-      }finally{await recognizer.close();}
+  Future<List<OcrLine>> recognize(String path) async {
+    if (Platform.isAndroid) {
+      final recognizer = ml.TextRecognizer(
+        script: ml.TextRecognitionScript.korean,
+      );
+      try {
+        final text = await recognizer.processImage(
+          ml.InputImage.fromFilePath(path),
+        );
+        return [
+          for (final block in text.blocks)
+            for (final line in block.lines)
+              OcrLine(line.text, line.boundingBox),
+        ];
+      } finally {
+        await recognizer.close();
+      }
     }
-    if(Platform.isWindows){
-      final script=_windows.replaceFirst('__IMAGE_PATH__',path.replaceAll("'","''"));
-      final encoded=base64Encode(Uint8List.fromList(script.codeUnits.expand((v)=>[v&255,v>>8]).toList()));
-      final result=await Process.run('powershell.exe',['-NoLogo','-NoProfile','-NonInteractive','-WindowStyle','Hidden','-EncodedCommand',encoded]);
-      if(result.exitCode!=0)throw StateError('Windows OCR: ${result.stderr}');
-      final output=result.stdout.toString().trim();if(output.isEmpty)return [];
-      final decoded=jsonDecode(output),lines=decoded is List?decoded:[decoded];
-      return [for(final line in lines)OcrLine(line['text'] as String,Rect.fromLTWH((line['x'] as num).toDouble(),(line['y'] as num).toDouble(),(line['w'] as num).toDouble(),(line['h'] as num).toDouble()))];
+    if (Platform.isWindows) {
+      final script = _windows.replaceFirst(
+        '__IMAGE_PATH__',
+        path.replaceAll("'", "''"),
+      );
+      final encoded = base64Encode(
+        Uint8List.fromList(
+          script.codeUnits.expand((v) => [v & 255, v >> 8]).toList(),
+        ),
+      );
+      final result = await Process.run('powershell.exe', [
+        '-NoLogo',
+        '-NoProfile',
+        '-NonInteractive',
+        '-WindowStyle',
+        'Hidden',
+        '-EncodedCommand',
+        encoded,
+      ]);
+      if (result.exitCode != 0)
+        throw StateError('Windows OCR: ${result.stderr}');
+      final output = result.stdout.toString().trim();
+      if (output.isEmpty) return [];
+      final decoded = jsonDecode(output),
+          lines = decoded is List ? decoded : [decoded];
+      return [
+        for (final line in lines)
+          OcrLine(
+            line['text'] as String,
+            Rect.fromLTWH(
+              (line['x'] as num).toDouble(),
+              (line['y'] as num).toDouble(),
+              (line['w'] as num).toDouble(),
+              (line['h'] as num).toDouble(),
+            ),
+          ),
+      ];
     }
     return [];
   }
 }
-const _windows=r'''
+
+const _windows = r'''
 $ErrorActionPreference='Stop'
 [Console]::OutputEncoding=[Text.UTF8Encoding]::new($false)
 Add-Type -AssemblyName System.Runtime.WindowsRuntime
