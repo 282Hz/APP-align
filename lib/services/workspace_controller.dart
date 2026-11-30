@@ -1,0 +1,187 @@
+import 'dart:async';
+import 'dart:convert';
+import 'dart:math' as math;
+import 'package:flutter/material.dart';
+import '../core/ids.dart';
+import '../models/workspace.dart';
+import 'local_store.dart';
+
+class WorkspaceController extends ChangeNotifier {
+  WorkspaceData data;
+  final LocalStore? store;
+  Timer? _saveTimer;
+  String? saveError;
+  bool saving=false;
+  final Map<String,List<String>> _undo={},_redo={};
+  WorkspaceController(this.data,{this.store});
+  Json get session=>data.session;
+  Json get settings=>data.settings;
+  List<String> get tabs=>List<String>.from(session['tabs']??[]).where(data.documents.containsKey).toList();
+  String? get activeId=>data.documents.containsKey(session['active'])?session['active']:null;
+  NoteDocument? get active=>data.documents[activeId];
+  String? get folderId=>data.nodes.any((n)=>n.id==session['folder']&&n.isFolder)?session['folder']:null;
+  bool get inDocuments=>session['documents']==true&&active!=null;
+  bool get leftHand=>settings['leftHand']==true;
+  bool get dark=>settings['dark']==true;
+  double get bWidth=>number(session['bWidth'],100);
+  bool get bVisible=>session['bVisible']!=false;
+  InkTool get tool=>InkTool.values.byName(settings['tool']??'pen');
+  int get color=>settings['color']??0xff29333d;
+  double get width=>number(settings['width'],2.2);
+  bool get locked=>session['locked']==true;
+  bool get hideInk=>session['hideInk']==true;
+  bool get hideBackground=>session['hideBackground']==true;
+  bool get laser=>session['laser']==true;
+  bool get guides=>settings['guides']==true;
+  String get shape=>settings['shape']??'rectangle';
+  int pageIndex([String? doc]) {
+    final d=data.documents[doc??activeId];
+    if(d==null)return 0;
+    final saved=(session['pages'] as Map?)?[d.id];
+    return (saved is int?saved:0).clamp(0,d.pages.length-1);
+  }
+  NotePage? get page=>active?.pages[pageIndex()];
+  void changed({bool save=true}) {
+    notifyListeners();
+    if(save&&store!=null) {
+      _saveTimer?.cancel();
+      _saveTimer=Timer(const Duration(milliseconds:280),flush);
+    }
+  }
+  Future<void> flush() async {
+    _saveTimer?.cancel();
+    if(store==null)return;
+    saving=true;
+    try {await store!.save(data);saveError=null;}catch(e){saveError='저장 실패: $e';}
+    saving=false;notifyListeners();
+  }
+  void setting(String key,dynamic value){settings[key]=value;changed();}
+  void state(String key,dynamic value){session[key]=value;changed();}
+  void setPage(int index,[String? id]) {
+    final doc=data.documents[id??activeId];if(doc==null)return;
+    (session['pages']??=<String,dynamic>{})[doc.id]=index.clamp(0,doc.pages.length-1);changed();
+  }
+  void setTool(InkTool value) {settings['tool']=value.name;changed();}
+  List<ToolPreset> get presets=>(settings['presets'] as List? ?? []).map((v)=>ToolPreset.fromJson(Map<String,dynamic>.from(v))).toList();
+  void rememberTool() {
+    final p=ToolPreset(tool,color,width),all=presets;
+    final old=all.where((v)=>v.key==p.key).firstOrNull;
+    if(old!=null)p.favorite=old.favorite;
+    all.removeWhere((v)=>v.key==p.key);
+    final favorites=all.where((v)=>v.favorite).toList();
+    if(p.favorite)favorites.insert(0,p);
+    final recent=[if(!p.favorite)p,...all.where((v)=>!v.favorite)].take(math.max(5-favorites.length,0));
+    settings['presets']=[...favorites,...recent].map((v)=>v.toJson()).toList();changed();
+  }
+  void favorite(ToolPreset p) {
+    final all=presets;final found=all.where((v)=>v.key==p.key).firstOrNull;
+    if(found==null){p.favorite=true;all.insert(0,p);}else{found.favorite=!found.favorite;}
+    settings['presets']=all.map((v)=>v.toJson()).toList();changed();
+  }
+  void usePreset(ToolPreset p){settings.addAll({'tool':p.tool.name,'color':p.color,'width':p.width});changed();}
+  void openDocument(String id) {
+    if(!data.documents.containsKey(id))return;
+    final list=tabs;
+    if(!list.contains(id))list.insert(activeId==null?list.length:list.indexOf(activeId!)+1,id);
+    session.addAll({'tabs':list,'active':id,'documents':true});changed();
+  }
+  void activate(String id){if(activeId!=id){session['active']=id;changed();}}
+  void closeDocument(String id) {
+    final list=tabs;final index=list.indexOf(id);list.remove(id);session['tabs']=list;
+    if(session['split']==id)session.remove('split');
+    if(activeId==id)session['active']=list.isEmpty?null:list[index.clamp(0,list.length-1)];
+    if(list.isEmpty)session['documents']=false;changed();
+  }
+  void focusFolder(String? id){session.addAll({'folder':id,'documents':false,'freeExplore':false});changed();}
+  WorkspaceNode? node(String? id)=>data.nodes.where((n)=>n.id==id).firstOrNull;
+  List<WorkspaceNode> children(String? id)=>data.nodes.where((n)=>n.parentId==id).toList();
+  List<WorkspaceNode> descendants(String id) {
+    final result=<WorkspaceNode>[],pending=[id],seen=<String>{};
+    while(pending.isNotEmpty){final p=pending.removeLast();if(!seen.add(p))continue;
+      final direct=children(p);result.addAll(direct);pending.addAll(direct.where((v)=>v.isFolder).map((v)=>v.id));}
+    return result;
+  }
+  bool canReparent(String id,String? target) => id!=target&&!descendants(id).any((n)=>n.id==target)&&(target==null||node(target)?.isFolder==true);
+  void moveNode(String id,Offset delta) {
+    final n=node(id);if(n==null)return;
+    for(final v in [n,...descendants(id)]){v.x+=delta.dx;v.y+=delta.dy;v.modified=DateTime.now().millisecondsSinceEpoch;}
+    changed();
+  }
+  void reparent(String id,String? target){if(canReparent(id,target)){node(id)!.parentId=target;changed();}}
+  final List<Json> _mapUndo=[];
+  void checkpointMap() {_mapUndo.add({'nodes':data.nodes.map((n)=>n.toJson()).toList()});if(_mapUndo.length>20)_mapUndo.removeAt(0);}
+  void undoMap(){if(_mapUndo.isEmpty)return;data.nodes=(_mapUndo.removeLast()['nodes'] as List).map((v)=>WorkspaceNode.fromJson(v)).toList();changed();}
+  void autoLayout(String id) {
+    final parent=node(id);if(parent==null)return;
+    checkpointMap();final direct=children(id);
+    for(var i=0;i<direct.length;i++){
+      final target=Offset(parent.x+250+(i~/5)*240,parent.y+(i%5-(math.min(5,direct.length)-1)/2)*155);
+      moveNode(direct[i].id,target-direct[i].position);
+    }
+    changed();
+  }
+  WorkspaceNode addFolder(String name,{NodeShape shape=NodeShape.folder,int color=0xfff2d34f,List<String>? tags,String? parent}) {
+    final p=parent??folderId;final base=node(p)?.position??const Offset(500,450);
+    final n=WorkspaceNode(name:name,parentId:p,shape:shape,color:color,tags:tags,
+      x:base.dx+240,y:base.dy+children(p).length*140);
+    data.nodes.add(n);changed();return n;
+  }
+  NoteDocument addDocument(String name,{double width=595.28,double height=841.89,List<NotePage>? pages}) {
+    final doc=NoteDocument(title:name,pages:pages??[NotePage(width:width,height:height)]);
+    data.documents[doc.id]=doc;final base=node(folderId)?.position??const Offset(500,450);
+    data.nodes.add(WorkspaceNode(name:name,documentId:doc.id,parentId:folderId,x:base.dx+240,
+      y:base.dy+children(folderId).length*140,color:0xffa8d8ed));openDocument(doc.id);return doc;
+  }
+  void renameNode(WorkspaceNode n,String name){n.name=name;n.modified=DateTime.now().millisecondsSinceEpoch;
+    if(n.documentId!=null)data.documents[n.documentId]?.title=name;changed();}
+  void deleteNode(String id) {
+    final n=node(id);if(n==null)return;
+    final all=[n,...descendants(id)];
+    for(final v in all){if(v.documentId!=null){closeDocument(v.documentId!);data.documents.remove(v.documentId);}}
+    final ids=all.map((n)=>n.id).toSet();data.nodes.removeWhere((n)=>ids.contains(n.id));
+    if(ids.contains(folderId))session['folder']=null;changed();
+  }
+  void duplicateNode(String id) {
+    final original=node(id);if(original==null)return;
+    final all=[original,...descendants(id)],mapping={for(final n in [original,...descendants(id)])n.id:newId()};
+    for(final n in all){final clone=WorkspaceNode.fromJson(n.toJson())..id=mapping[n.id]!..x+=40..y+=40;
+      clone.parentId=mapping[n.parentId]??n.parentId;
+      if(n.id==id)clone.name='${n.name} 복사';
+      if(n.documentId!=null){final doc=NoteDocument.fromJson(data.documents[n.documentId]!.toJson())..id=newId();
+        doc.title=clone.name;clone.documentId=doc.id;data.documents[doc.id]=doc;}
+      data.nodes.add(clone);
+    }changed();
+  }
+  void checkpoint([String? id]) {
+    final doc=data.documents[id??activeId];if(doc==null)return;
+    final list=_undo.putIfAbsent(doc.id,()=>[]);list.add(jsonEncode(doc.toJson()));
+    while(list.length>30||list.fold<int>(0,(a,b)=>a+b.length)>16*1024*1024){if(list.length<=1)break;list.removeAt(0);}
+    _redo[doc.id]=[];
+  }
+  bool get canUndo=>(_undo[activeId]?.isNotEmpty??false);
+  bool get canRedo=>(_redo[activeId]?.isNotEmpty??false);
+  void undo(){_history(_undo,_redo);}
+  void redo(){_history(_redo,_undo);}
+  void _history(Map<String,List<String>> from,Map<String,List<String>> to) {
+    final doc=active;if(doc==null||from[doc.id]?.isNotEmpty!=true)return;
+    to.putIfAbsent(doc.id,()=>[]).add(jsonEncode(doc.toJson()));
+    data.documents[doc.id]=NoteDocument.fromJson(jsonDecode(from[doc.id]!.removeLast()));changed();
+  }
+  void mutatePage(void Function(NotePage) change,{String? documentId,String? pageId}) {
+    if(locked)return;final d=data.documents[documentId??activeId];if(d==null)return;
+    final p=pageId==null?d.pages[pageIndex(d.id)]:d.pages.where((p)=>p.id==pageId).firstOrNull;
+    if(p==null)return;checkpoint(d.id);change(p);changed();
+  }
+  void addPage(){final doc=active;if(doc==null||locked)return;checkpoint();final i=pageIndex();
+    doc.pages.insert(i+1,doc.pages[i].duplicate(content:false));setPage(i+1);}
+  void duplicatePages(Set<String> ids){final doc=active;if(doc==null||locked)return;checkpoint();
+    for(var i=doc.pages.length-1;i>=0;i--)if(ids.contains(doc.pages[i].id))doc.pages.insert(i+1,doc.pages[i].duplicate());changed();}
+  void deletePages(Set<String> ids){final doc=active;if(doc==null||locked)return;checkpoint();
+    doc.pages.removeWhere((p)=>ids.contains(p.id));if(doc.pages.isEmpty)doc.pages.add(NotePage());setPage(pageIndex());changed();}
+  void reorderPages(List<String> ids,int index) {
+    final d=active;if(d==null||locked)return;checkpoint();final moving=d.pages.where((p)=>ids.contains(p.id)).toList();
+    final before=d.pages.take(index).where((p)=>ids.contains(p.id)).length;
+    d.pages.removeWhere((p)=>ids.contains(p.id));d.pages.insertAll((index-before).clamp(0,d.pages.length),moving);changed();
+  }
+  @override void dispose(){_saveTimer?.cancel();super.dispose();}
+}

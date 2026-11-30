@@ -1,0 +1,371 @@
+import 'dart:async';
+import 'dart:math' as math;
+import 'dart:ui' as ui;
+import 'package:flutter/gestures.dart';
+import 'package:flutter/material.dart';
+import '../../app/theme.dart';
+import '../../core/ids.dart';
+import '../../core/ink_engine.dart';
+import '../../models/workspace.dart';
+import '../../services/pdf_service.dart';
+import '../../services/workspace_controller.dart';
+import '../../widgets/panels.dart';
+
+const drawingTools={InkTool.pen,InkTool.fountain,InkTool.pencil,InkTool.brush,InkTool.crayon,InkTool.highlighter,InkTool.underline};
+class PageSurface extends StatefulWidget {
+  final WorkspaceController controller;
+  final PdfService? pdf;
+  final String documentId,pageId;
+  final bool thumbnail,presenting;
+  final int effectStep;
+  final VoidCallback? onWriting;
+  const PageSurface({super.key,required this.controller,required this.documentId,required this.pageId,this.pdf,
+    this.thumbnail=false,this.presenting=false,this.effectStep=999,this.onWriting});
+  @override State<PageSurface> createState()=>_PageSurfaceState();
+}
+class _PageSurfaceState extends State<PageSurface> {
+  WorkspaceController get c=>widget.controller;
+  NotePage get page=>c.data.documents[widget.documentId]!.pages.firstWhere((p)=>p.id==widget.pageId);
+  final live=ValueNotifier<int>(0);
+  List<InkPoint> points=[];
+  final selected=<String>{};
+  InkStroke? draft;
+  int? pointer;
+  Offset? start,last;
+  List<Offset> guides=[];
+  double scale=1;
+  bool erasing=false;
+  Future<List<TextHit>>? _text;
+  String? _sourceKey;
+  Future<dynamic>? _image;
+  final laser=<Offset>[];
+  Timer? laserTimer;
+  bool laserVisible=true;
+  @override void dispose(){live.dispose();laserTimer?.cancel();super.dispose();}
+  Offset local(Offset p)=>p/scale;
+  bool accepts(PointerEvent e)=>!widget.thumbnail&&!widget.presenting&&!c.locked&&
+    (e.kind==PointerDeviceKind.stylus||e.kind==PointerDeviceKind.invertedStylus||e.kind==PointerDeviceKind.mouse||c.settings['palmRejection']==false);
+  @override Widget build(BuildContext context)=>LayoutBuilder(builder:(context,box){
+    final p=page;scale=box.maxWidth/p.width;
+    final key='${p.source}:${p.sourcePage}:${(box.maxWidth*MediaQuery.devicePixelRatioOf(context)).round()}';
+    if(_sourceKey!=key){_sourceKey=key;_image=widget.pdf?.render(p,width:box.maxWidth*MediaQuery.devicePixelRatioOf(context));_text=widget.pdf?.text(p);}
+    return Listener(onPointerDown:_down,onPointerMove:_move,onPointerUp:_up,onPointerCancel:_cancel,
+      child:GestureDetector(behavior:HitTestBehavior.opaque,onLongPressStart:widget.thumbnail||widget.presenting?null:(d)=>_longPress(local(d.localPosition)),
+        child:RepaintBoundary(child:ColoredBox(color:Color(p.paperColor),child:Stack(clipBehavior:Clip.hardEdge,children:[
+          if(p.source!=null&&_image!=null)Positioned.fill(child:FutureBuilder<dynamic>(future:_image,builder:(context,snapshot){
+            if(snapshot.hasError)return const Center(child:Icon(Icons.broken_image_outlined));
+            if(snapshot.data==null)return const Center(child:SizedBox(width:22,height:22,child:CircularProgressIndicator(strokeWidth:2)));
+            return Image.memory(snapshot.data,fit:BoxFit.fill,gaplessPlayback:true,filterQuality:FilterQuality.high);
+          })),
+          Positioned.fill(child:CustomPaint(painter:PaperPainter(p,hide:c.hideBackground))),
+          Positioned.fill(child:ValueListenableBuilder<int>(valueListenable:live,builder:(context,_,child)=>CustomPaint(
+            painter:InkPainter(p,c,selected:selected,draft:draft,selection:points.map((p)=>p.offset).toList(),
+              scale:scale,guides:guides,effectStep:widget.effectStep,presenting:widget.presenting)))) ,
+          for(final o in p.objects.where((o)=>o.kind=='image'&&o.asset!=null&&_objectVisible(o)))
+            Positioned(left:o.x*scale,top:o.y*scale,width:o.width*scale,height:o.height*scale,
+              child:IgnorePointer(child:Transform.rotate(angle:o.rotation,child:widget.pdf==null?const SizedBox.shrink():Image.file(widget.pdf!.asset(o.asset!),fit:BoxFit.fill)))),
+          if(!widget.thumbnail)Positioned.fill(child:IgnorePointer(child:ValueListenableBuilder<int>(valueListenable:live,builder:(context,_,child)=>CustomPaint(painter:LaserPainter(
+            List.of(laser),scale,laserVisible,c.settings['laserStyle']??'tail'))))),
+        ])))));
+  });
+  bool _objectVisible(PageObject o) {
+    if(!widget.presenting)return true;
+    var visible=true;
+    final effects=page.effects;
+    for(var i=0;i<effects.length;i++)if(effects[i].objectId==o.id){
+      if(effects[i].kind==EffectKind.disappear){if(i<widget.effectStep)visible=false;}
+      else if(i>=widget.effectStep)visible=false;
+    }return visible;
+  }
+  void _showLaser(Offset p) {
+    laserTimer?.cancel();laserVisible=true;laser.add(p);if(laser.length>36)laser.removeAt(0);live.value++;
+    laserTimer=Timer(const Duration(milliseconds:650),(){if(!mounted)return;laserVisible=false;live.value++;
+      laserTimer=Timer(const Duration(milliseconds:500),(){if(mounted){laser.clear();live.value++;}});});
+  }
+  void _down(PointerDownEvent e) {
+    if(widget.thumbnail)return;
+    if(c.laser){_showLaser(local(e.localPosition));return;}
+    if(!accepts(e)||c.tool==InkTool.hand)return;
+    if(pointer!=null){_cancel(e);return;}
+    pointer=e.pointer;start=last=local(e.localPosition);c.activate(widget.documentId);widget.onWriting?.call();
+    final index=c.data.documents[widget.documentId]!.pages.indexWhere((p)=>p.id==widget.pageId);
+    c.setPage(index,widget.documentId);
+    final tool=e.kind==PointerDeviceKind.invertedStylus?InkTool.eraser:c.tool;
+    if(drawingTools.contains(tool)) {
+      points=[_point(e)];draft=InkStroke(tool:tool,color:c.color,width:c.width,points:points);live.value++;
+    }else if(tool==InkTool.eraser){c.checkpoint(widget.documentId);erasing=true;_erase(start!);}
+    else if(tool==InkTool.text){pointer=null;_newText(start!);}
+    else if(tool==InkTool.lasso||tool==InkTool.rectangleSelect){
+      final hit=page.objects.reversed.where((o)=>o.rect.inflate(5).contains(start!)).firstOrNull;
+      final stroke=page.strokes.reversed.where((s)=>s.bounds.inflate(5).contains(start!)).firstOrNull;
+      if(hit!=null){if(!selected.contains(hit.id)){selected.clear();selected.add(hit.id);
+        if(hit.groupId!=null)selected.addAll(page.objects.where((o)=>o.groupId==hit.groupId).map((o)=>o.id));}c.checkpoint(widget.documentId);}
+      else if(stroke!=null){if(!selected.contains(stroke.id)){selected.clear();selected.add(stroke.id);}c.checkpoint(widget.documentId);}
+      else{selected.clear();points=[_point(e)];}
+      live.value++;
+    }else{points=[_point(e)];live.value++;}
+  }
+  InkPoint _point(PointerEvent e) {
+    final p=local(e.localPosition);
+    final pressure=e.pressureMax>e.pressureMin?(e.pressure-e.pressureMin)/(e.pressureMax-e.pressureMin):.5;
+    return InkPoint(p.dx,p.dy,pressure.clamp(.05,1),e.timeStamp.inMilliseconds,e.tilt);
+  }
+  void _move(PointerMoveEvent e) {
+    if(c.laser&&!widget.thumbnail){_showLaser(local(e.localPosition));return;}
+    if(pointer!=e.pointer)return;
+    final p=local(e.localPosition),delta=p-(last??p);last=p;
+    if(erasing){_erase(p);return;}
+    if(draft!=null){
+      if((points.last.offset-p).distance>.12){points.add(_point(e));live.value++;}return;
+    }
+    if(selected.isNotEmpty&&(c.tool==InkTool.lasso||c.tool==InkTool.rectangleSelect)){
+      final objects=page.objects.where((o)=>selected.contains(o.id)).toList();var move=delta;
+      if(objects.isNotEmpty){final bounds=objects.map((o)=>o.rect).reduce((a,b)=>a.expandToInclude(b));
+        final snap=InkEngine.snap(bounds.shift(delta),page.objects.where((o)=>!selected.contains(o.id)).map((o)=>o.rect).toList(),Size(page.width,page.height));
+        move+=snap.$1;guides=snap.$2;
+      }
+      for(final o in objects){o.x+=move.dx;o.y+=move.dy;}
+      for(final s in page.strokes.where((s)=>selected.contains(s.id))){s.points=s.points.map((p)=>InkPoint(p.x+move.dx,p.y+move.dy,p.p,p.t,p.tilt)).toList();}
+      live.value++;return;
+    }
+    points.add(_point(e));live.value++;
+  }
+  void _erase(Offset p){page.strokes=InkEngine.erase(page.strokes,p,c.width*3+5,whole:c.settings['wholeEraser']==true);live.value++;}
+  Future<void> _up(PointerUpEvent e) async {
+    if(e.pointer!=pointer)return;
+    pointer=null;
+    if(draft!=null){
+      final stroke=draft!;
+      stroke.points=InkEngine.finish(points,smooth:c.settings['smooth']!=false,dehook:c.settings['dehook']!=false);
+      if((stroke.tool==InkTool.highlighter||stroke.tool==InkTool.underline)&&c.settings['highlightMode']=='straight'&&stroke.points.length>1){stroke.points=[stroke.points.first,stroke.points.last];}
+      if((stroke.tool==InkTool.highlighter||stroke.tool==InkTool.underline)&&c.settings['highlightMode']=='text'&&_text!=null){
+        final hits=await _text!;if(!mounted)return;
+        if(stroke.points.isNotEmpty){final bounds=stroke.bounds.inflate(5);final lines=hits.where((h)=>h.rect.overlaps(bounds)).toList();
+          if(lines.isNotEmpty){c.checkpoint(widget.documentId);for(final hit in lines){final y=stroke.tool==InkTool.underline?hit.rect.bottom:hit.rect.center.dy;
+            page.strokes.add(InkStroke(tool:stroke.tool,color:stroke.color,width:stroke.tool==InkTool.underline?stroke.width:hit.rect.height,
+              points:[InkPoint(hit.rect.left,y,.5,0),InkPoint(hit.rect.right,y,.5,1)]));}
+            _reset();c.rememberTool();c.changed();return;}}}
+      c.checkpoint(widget.documentId);page.strokes.add(stroke);c.rememberTool();
+    }else if(erasing){erasing=false;}
+    else if((c.tool==InkTool.lasso||c.tool==InkTool.rectangleSelect)&&points.length>2){
+      final rect=Rect.fromPoints(points.first.offset,points.last.offset);
+      bool contains(Offset p)=>c.tool==InkTool.rectangleSelect?rect.contains(p):InkEngine.polygonContains(points.map((p)=>p.offset).toList(),p);
+      selected.addAll(page.objects.where((o)=>contains(o.rect.center)).map((o)=>o.id));
+      selected.addAll(page.strokes.where((s)=>s.points.any((p)=>contains(p.offset))).map((s)=>s.id));
+    }else if(c.tool==InkTool.shape&&start!=null&&last!=null){
+      final r=Rect.fromPoints(start!,last!);if(r.longestSide>4){c.checkpoint(widget.documentId);page.objects.add(PageObject(kind:'shape',shape:c.shape,x:r.left,y:r.top,width:math.max(r.width,1),height:math.max(r.height,1),color:c.color,lineWidth:c.width));c.rememberTool();}
+    }else if(c.tool==InkTool.figure&&start!=null&&last!=null){
+      final r=Rect.fromPoints(start!,last!).intersect(Rect.fromLTWH(0,0,page.width,page.height));
+      if(r.width>8&&r.height>8)await _figure(r);
+    }
+    _reset();c.changed();
+    if(selected.isNotEmpty&&mounted)_selectionMenu();
+  }
+  void _cancel(PointerEvent e){pointer=null;erasing=false;_reset();c.changed();}
+  void _reset(){points=[];draft=null;start=null;last=null;guides=[];live.value++;}
+  Future<void> _newText(Offset at) async {
+    final text=await askText(context,'글자',label:'내용',multiline:true);if(text==null||!mounted)return;
+    c.mutatePage((p)=>p.objects.add(PageObject(text:text,x:at.dx,y:at.dy,color:c.color)),documentId:widget.documentId,pageId:widget.pageId);
+  }
+  Future<void> _figure(Rect r) async {
+    if(widget.pdf==null||page.source==null)return;
+    final hash=await widget.pdf!.extractFigure(page,r);if(hash==null||!mounted)return;
+    await panel<void>(context,'Figure',(ctx)=>Column(children:[
+      ListTile(leading:const Icon(Icons.picture_in_picture_alt),title:const Text('그림 띄우기'),onTap:(){
+        c.data.figures.add(FigureWindow(assets:[hash],width:math.min(r.width,420),height:math.min(r.height,420)));c.changed();Navigator.pop(ctx);}),
+      ListTile(leading:const Icon(Icons.open_with),title:const Text('객체로 편집'),onTap:(){
+        c.mutatePage((p){p.objects.add(PageObject(kind:'mask',x:r.left,y:r.top,width:r.width,height:r.height));
+          p.objects.add(PageObject(kind:'image',asset:hash,x:r.left,y:r.top,width:r.width,height:r.height,sourceRect:r));},documentId:widget.documentId,pageId:widget.pageId);
+        Navigator.pop(ctx);})]));
+  }
+  Future<void> _longPress(Offset at) async {
+    if(c.locked||c.laser)return;
+    final object=page.objects.reversed.where((o)=>o.kind!='mask'&&o.rect.contains(at)).firstOrNull;
+    if(object!=null){selected.clear();selected.add(object.id);live.value++;_selectionMenu();return;}
+    if(_text==null)return;
+    final hits=await _text!;if(!mounted)return;
+    final hit=hits.where((h)=>h.rect.inflate(8).contains(at)).firstOrNull;
+    if(hit==null)return;
+    final match=RegExp(r'(?:Fig(?:ure)?\.?|그림)\s*(\d+)',caseSensitive:false).firstMatch(hit.text);
+    if(match==null)return;
+    await panel<void>(context,hit.text,(ctx)=>ListTile(leading:const Icon(Icons.picture_in_picture_alt),title:const Text('그림 띄우기'),onTap:()async{
+      Navigator.pop(ctx);await _findFigure(match.group(1)!);
+    }));
+  }
+  Future<void> _findFigure(String number) async {
+    final doc=c.data.documents[widget.documentId]!;
+    for(final p in doc.pages){final hits=await widget.pdf!.text(p);
+      final caption=hits.where((h)=>RegExp('^(Fig(ure)?[.]?\\s*$number(?:[. :]|\\b)|그림\\s*$number)',caseSensitive:false).hasMatch(h.text.trim())).firstOrNull;
+      if(caption!=null){if(!mounted)return;
+        c.setPage(doc.pages.indexOf(p));
+        // Caption geometry provides a conservative candidate, which the user
+        // can replace with an exact region using the Figure selection tool.
+        final top=math.max(0.0,caption.rect.top-math.min(p.height*.55,420));
+        await _figureForPage(p,Rect.fromLTRB(20,top,p.width-20,caption.rect.top));return;
+      }
+    }
+    if(mounted){ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content:Text('Figure 영역을 직접 지정해 주세요.')));c.setTool(InkTool.figure);}
+  }
+  Future<void> _figureForPage(NotePage p,Rect rect)async{
+    if(rect.height<10)return;final hash=await widget.pdf!.extractFigure(p,rect);if(hash==null||!mounted)return;
+    c.data.figures.add(FigureWindow(assets:[hash]));c.changed();
+  }
+  Future<void> _selectionMenu() async {
+    if(!mounted||selected.isEmpty)return;
+    await panel<void>(context,'선택',(ctx)=>Column(mainAxisSize:MainAxisSize.min,children:[
+      Wrap(spacing:8,children:[
+        ToolButton(label:'복제',icon:Icons.copy,onTap:(){c.checkpoint(widget.documentId);
+          final originals=page.objects.where((o)=>selected.contains(o.id)).toList();
+          for(final o in originals){final clone=PageObject.fromJson(o.toJson())..id=newId()..x+=16..y+=16;page.objects.add(clone);}
+          for(final s in page.strokes.where((s)=>selected.contains(s.id)).toList()){final clone=InkStroke.fromJson(s.toJson())..id=newId();clone.points=clone.points.map((p)=>InkPoint(p.x+16,p.y+16,p.p,p.t,p.tilt)).toList();page.strokes.add(clone);}
+          c.changed();Navigator.pop(ctx);}),
+        ToolButton(label:'그룹',icon:Icons.group_work_outlined,onTap:(){c.checkpoint(widget.documentId);final id=newId();for(final o in page.objects.where((o)=>selected.contains(o.id)))o.groupId=id;c.changed();Navigator.pop(ctx);}),
+        ToolButton(label:'그룹 해제',icon:Icons.workspaces_outline,onTap:(){c.checkpoint(widget.documentId);for(final o in page.objects.where((o)=>selected.contains(o.id)))o.groupId=null;c.changed();Navigator.pop(ctx);}),
+        ToolButton(label:'크기 · 회전',icon:Icons.transform,onTap:(){Navigator.pop(ctx);_transformSelection();}),
+        ToolButton(label:'삭제',icon:Icons.delete_outline,onTap:(){c.checkpoint(widget.documentId);page.objects.removeWhere((o)=>selected.contains(o.id));page.strokes.removeWhere((s)=>selected.contains(s.id));page.effects.removeWhere((e)=>selected.contains(e.objectId));selected.clear();c.changed();Navigator.pop(ctx);}),
+        ToolButton(label:'선택 해제',icon:Icons.deselect,onTap:(){selected.clear();live.value++;Navigator.pop(ctx);}),
+      ]),
+      for(final o in page.objects.where((o)=>selected.contains(o.id)))...[
+        if(o.kind=='text')ListTile(leading:const Icon(Icons.edit),title:const Text('텍스트 편집'),onTap:()async{Navigator.pop(ctx);final text=await askText(context,'글자',value:o.text,label:'내용',multiline:true);
+          if(text!=null){c.checkpoint(widget.documentId);o.text=text;c.changed();}}),
+        if(o.kind=='image')ListTile(leading:const Icon(Icons.picture_in_picture_alt),title:const Text('그림 띄우기'),onTap:(){if(o.asset!=null)c.data.figures.add(FigureWindow(assets:[o.asset!]));c.changed();Navigator.pop(ctx);}),
+        if(o.kind=='image')ListTile(leading:const Icon(Icons.crop),title:const Text('자르기'),onTap:(){Navigator.pop(ctx);_cropImage(o);}),
+      ],
+      if(page.objects.any((o)=>selected.contains(o.id)))ListTile(leading:const Icon(Icons.animation),title:const Text('애니메이션'),onTap:(){Navigator.pop(ctx);_animation();})
+    ]));
+  }
+  void _transformSelection() {
+    var factor=1.0,angle=0.0,fontSize=18.0;
+    panel<void>(context,'크기 · 회전',(ctx)=>StatefulBuilder(builder:(context,set)=>Column(children:[
+      const Text('크기'),Slider(value:factor,min:.2,max:3,onChanged:(v)=>set(()=>factor=v)),
+      const Text('회전'),Slider(value:angle,min:-math.pi,max:math.pi,onChanged:(v)=>set(()=>angle=v)),
+      if(page.objects.any((o)=>selected.contains(o.id)&&o.kind=='text'))...[
+        const Text('글자 크기'),Slider(value:fontSize,min:8,max:72,onChanged:(v)=>set(()=>fontSize=v)),
+        Wrap(children:[for(final align in ['left','center','right'])IconButton(onPressed:(){c.checkpoint(widget.documentId);for(final o in page.objects.where((o)=>selected.contains(o.id)))o.align=align;c.changed();},icon:Icon(align=='left'?Icons.format_align_left:align=='center'?Icons.format_align_center:Icons.format_align_right))]),
+        Wrap(children:[for(final prefix in ['• ','1. '])TextButton(onPressed:(){c.checkpoint(widget.documentId);for(final o in page.objects.where((o)=>selected.contains(o.id)&&o.kind=='text'))o.text=o.text.split('\n').asMap().entries.map((e)=>'${prefix=='1. '?'${e.key+1}. ':prefix}${e.value}').join('\n');c.changed();},child:Text(prefix))])],
+      FilledButton(onPressed:(){c.checkpoint(widget.documentId);
+        final all=page.objects.where((o)=>selected.contains(o.id)).map((o)=>o.rect).toList()..addAll(page.strokes.where((s)=>selected.contains(s.id)).map((s)=>s.bounds));
+        if(all.isNotEmpty){final center=all.reduce((a,b)=>a.expandToInclude(b)).center;
+          Offset transform(Offset p){final d=(p-center)*factor;return center+Offset(d.dx*math.cos(angle)-d.dy*math.sin(angle),d.dx*math.sin(angle)+d.dy*math.cos(angle));}
+          for(final o in page.objects.where((o)=>selected.contains(o.id))){final v=transform(o.rect.center);o.width*=factor;o.height*=factor;o.x=v.dx-o.width/2;o.y=v.dy-o.height/2;o.rotation+=angle;if(o.kind=='text')o.fontSize=fontSize;}
+          for(final s in page.strokes.where((s)=>selected.contains(s.id))){s.points=s.points.map((p){final v=transform(p.offset);return InkPoint(v.dx,v.dy,p.p,p.t,p.tilt);}).toList();s.width*=factor;}}
+        c.changed();Navigator.pop(ctx);},child:const Text('적용'))])));
+  }
+  void _animation() {
+    panel<void>(context,'애니메이션',(ctx)=>Column(children:[for(final kind in EffectKind.values)
+      ListTile(title:Text(['나타나기','사라지기','페이드','이동'][kind.index]),onTap:(){c.checkpoint(widget.documentId);
+        for(final o in page.objects.where((o)=>selected.contains(o.id)))page.effects.add(PageEffect(objectId:o.id,kind:kind));c.changed();Navigator.pop(ctx);})]));
+  }
+  void _cropImage(PageObject object) {
+    var inset=0.0;
+    panel<void>(context,'자르기',(ctx)=>StatefulBuilder(builder:(context,set)=>Column(children:[
+      Slider(value:inset,max:.4,label:'${(inset*100).round()}%',onChanged:(v)=>set(()=>inset=v)),
+      FilledButton(onPressed:()async{
+        if(widget.pdf==null||object.asset==null)return;
+        final image=await widget.pdf!.decode(await widget.pdf!.asset(object.asset!).readAsBytes());
+        final recorder=ui.PictureRecorder();final canvas=Canvas(recorder);
+        final src=Rect.fromLTWH(image.width*inset,image.height*inset,image.width*(1-inset*2),image.height*(1-inset*2));
+        canvas.drawImageRect(image,src,Rect.fromLTWH(0,0,src.width,src.height),Paint());
+        final picture=recorder.endRecording();final cropped=await picture.toImage(src.width.round(),src.height.round());
+        final bytes=await cropped.toByteData(format:ui.ImageByteFormat.png);
+        if(bytes!=null){c.checkpoint(widget.documentId);object.asset=await widget.pdf!.store.putBlob(bytes.buffer.asUint8List());object.width*=1-inset*2;object.height*=1-inset*2;c.changed();}
+        image.dispose();cropped.dispose();picture.dispose();if(ctx.mounted)Navigator.pop(ctx);
+      },child:const Text('적용'))])));
+  }
+}
+
+class PaperPainter extends CustomPainter {
+  final NotePage page;final bool hide;
+  PaperPainter(this.page,{this.hide=false});
+  @override void paint(Canvas canvas,Size size){
+    if(hide||page.background==BackgroundKind.blank)return;
+    canvas.save();canvas.scale(size.width/page.width);
+    final pen=Paint()..color=const Color(0xffb8cbd3).withValues(alpha:.6)..strokeWidth=.55;
+    const step=22.0;
+    if(page.background==BackgroundKind.dotted){for(var x=22.0;x<page.width;x+=step)for(var y=22.0;y<page.height;y+=step)canvas.drawCircle(Offset(x,y),.85,pen);}
+    else{
+      for(var y=44.0;y<page.height-20;y+=step)canvas.drawLine(Offset(20,y),Offset(page.width-20,y),pen);
+      if(page.background==BackgroundKind.grid)for(var x=22.0;x<page.width;x+=step)canvas.drawLine(Offset(x,20),Offset(x,page.height-20),pen);
+      if(page.background==BackgroundKind.cornell){canvas.drawLine(Offset(page.width*.25,20),Offset(page.width*.25,page.height-100),pen);canvas.drawLine(Offset(20,page.height-100),Offset(page.width-20,page.height-100),pen);}
+    }canvas.restore();
+  }
+  @override bool shouldRepaint(covariant PaperPainter old)=>true;
+}
+class InkPainter extends CustomPainter {
+  final NotePage page;final WorkspaceController controller;
+  final Set<String> selected;final InkStroke? draft;final List<Offset> selection,guides;
+  final double scale;final int effectStep;final bool presenting;
+  InkPainter(this.page,this.controller,{this.selected=const {},this.draft,this.selection=const [],this.scale=1,this.guides=const [],this.effectStep=999,this.presenting=false});
+  @override void paint(Canvas canvas,Size size) {
+    canvas.save();canvas.scale(scale);
+    for(final o in page.objects.where((o)=>o.kind=='mask'))canvas.drawRect(o.rect,Paint()..color=Color(page.paperColor));
+    if(!controller.hideInk){for(final stroke in page.strokes)drawStroke(canvas,stroke);if(draft!=null)drawStroke(canvas,draft!);}
+    for(final o in page.objects.where((o)=>o.kind!='mask')){
+      var visible=true;for(var i=0;i<page.effects.length&&presenting;i++)if(page.effects[i].objectId==o.id){
+        visible=page.effects[i].kind==EffectKind.disappear?i>=effectStep:i<effectStep;}
+      if(!visible)continue;
+      canvas.save();canvas.translate(o.rect.center.dx,o.rect.center.dy);canvas.rotate(o.rotation);canvas.translate(-o.width/2,-o.height/2);
+      if(o.kind=='text'){
+        final text=TextPainter(text:TextSpan(text:o.text,style:TextStyle(color:Color(o.color),fontSize:o.fontSize,height:1.35,
+          fontFamily:controller.settings['fontFamily'] as String?,fontFamilyFallback:const ['Malgun Gothic','Noto Sans CJK KR'])),
+          textDirection:TextDirection.ltr,textAlign:switch(o.align){'center'=>TextAlign.center,'right'=>TextAlign.right,_=>TextAlign.left});
+        text.layout(maxWidth:o.width);text.paint(canvas,Offset.zero);
+      }else if(o.kind=='shape'){drawShape(canvas,o);}
+      canvas.restore();
+      if(selected.contains(o.id)&&!presenting){canvas.drawRect(o.rect.inflate(3),Paint()..color=photoYellow..style=PaintingStyle.stroke..strokeWidth=1.5/scale);}
+    }
+    if(!presenting)for(final s in page.strokes.where((s)=>selected.contains(s.id)))canvas.drawRect(s.bounds.inflate(3),Paint()..color=photoYellow..style=PaintingStyle.stroke..strokeWidth=1.5/scale);
+    if(selection.length>1&&draft==null){final path=Path();if(controller.tool==InkTool.rectangleSelect){path.addRect(Rect.fromPoints(selection.first,selection.last));}
+      else{path.moveTo(selection.first.dx,selection.first.dy);for(final p in selection.skip(1))path.lineTo(p.dx,p.dy);}
+      canvas.drawPath(path,Paint()..color=opticalBlue..style=PaintingStyle.stroke..strokeWidth=1/scale);}
+    for(final line in guides){canvas.drawLine(line.dx<0?Offset(0,line.dy):Offset(line.dx,0),line.dx<0?Offset(page.width,line.dy):Offset(line.dx,page.height),Paint()..color=opticalBlue..strokeWidth=.7/scale);}
+    if(controller.guides&&!presenting){final paint=Paint()..color=opticalBlue.withValues(alpha:.6)..strokeWidth=.6;
+      canvas.drawLine(Offset(0,page.height/2),Offset(page.width,page.height/2),paint);
+      for(var x=0.0;x<page.width;x+=10)canvas.drawLine(Offset(x,0),Offset(x,x%50==0?16:8),paint);
+      canvas.drawArc(Rect.fromCircle(center:Offset(page.width/2,page.height/2),radius:70),math.pi,math.pi,false,paint..style=PaintingStyle.stroke);}
+    canvas.restore();
+  }
+  static void drawStroke(Canvas canvas,InkStroke stroke) {
+    if(stroke.points.isEmpty)return;
+    final highlight=stroke.tool==InkTool.highlighter;
+    final pen=Paint()..color=Color(stroke.color).withValues(alpha:highlight?.34:stroke.tool==InkTool.pencil?.68:1)
+      ..strokeCap=highlight?StrokeCap.square:StrokeCap.round..strokeJoin=StrokeJoin.round..style=PaintingStyle.stroke;
+    if(highlight||stroke.tool==InkTool.underline){
+      final path=Path()..moveTo(stroke.points.first.x,stroke.points.first.y);for(final p in stroke.points.skip(1))path.lineTo(p.x,p.y);
+      canvas.drawPath(path,pen..strokeWidth=highlight?math.max(8,stroke.width):stroke.width);return;
+    }
+    if(stroke.points.length==1){canvas.drawCircle(stroke.points.first.offset,stroke.width/2,pen..style=PaintingStyle.fill);return;}
+    for(var i=1;i<stroke.points.length;i++){
+      final a=stroke.points[i-1],b=stroke.points[i];
+      final factor=switch(stroke.tool){InkTool.fountain=>.35+b.p*1.3,InkTool.brush=>.2+b.p*2.2,
+        InkTool.pencil=>.45+b.p*.65,InkTool.crayon=>.8+b.tilt*.35,_=>1.0};
+      canvas.drawLine(a.offset,b.offset,pen..strokeWidth=stroke.width*factor);
+      if(stroke.tool==InkTool.crayon){final noise=Paint()..color=Colors.white.withValues(alpha:.25)..strokeWidth=.25;
+        canvas.drawLine(a.offset+const Offset(.7,.5),b.offset+const Offset(.7,.5),noise);}
+    }
+  }
+  static void drawShape(Canvas canvas,PageObject o) {
+    final r=Rect.fromLTWH(0,0,o.width,o.height),paint=Paint()..color=Color(o.color)..strokeWidth=o.lineWidth..style=PaintingStyle.stroke;
+    switch(o.shape){
+      case 'line':canvas.drawLine(r.topLeft,r.bottomRight,paint);
+      case 'arrow':canvas.drawLine(r.topLeft,r.bottomRight,paint);final a=math.atan2(o.height,o.width);for(final d in [-.5,.5])canvas.drawLine(r.bottomRight,r.bottomRight-Offset(math.cos(a+d),math.sin(a+d))*14,paint);
+      case 'circle':canvas.drawOval(r,paint);
+      case 'triangle':case 'star':case 'polygon':case 'hexagon':
+        final count=o.shape=='triangle'?3:o.shape=='star'?10:o.shape=='hexagon'?6:5,path=Path();
+        for(var i=0;i<count;i++){final a=-math.pi/2+i*math.pi*2/count,f=o.shape=='star'&&i.isOdd?.43:1.0;
+          final p=r.center+Offset(math.cos(a)*o.width/2*f,math.sin(a)*o.height/2*f);if(i==0)path.moveTo(p.dx,p.dy);else path.lineTo(p.dx,p.dy);}path.close();canvas.drawPath(path,paint);
+      default:canvas.drawRect(r,paint);
+    }
+  }
+  @override bool shouldRepaint(covariant InkPainter old)=>true;
+}
+class LaserPainter extends CustomPainter {
+  final List<Offset> points;final double scale;final bool visible;final String style;
+  LaserPainter(this.points,this.scale,this.visible,this.style);
+  @override void paint(Canvas canvas,Size size){if(points.isEmpty)return;canvas.save();canvas.scale(scale);final end=points.last;
+    if(style=='ring'){canvas.drawCircle(end,20,Paint()..color=Colors.red.withValues(alpha:visible?.7:.1)..style=PaintingStyle.stroke..strokeWidth=3);}
+    else if(style=='dot'){canvas.drawCircle(end,5,Paint()..color=Colors.red.withValues(alpha:visible?.9:.1));}
+    else {for(var i=1;i<points.length;i++)canvas.drawLine(points[i-1],points[i],Paint()..color=Colors.red.withValues(alpha:(visible?1.0:.1)*i/points.length)..strokeWidth=3..strokeCap=StrokeCap.round);}
+    canvas.restore();}
+  @override bool shouldRepaint(covariant LaserPainter old)=>true;
+}

@@ -1,0 +1,82 @@
+import 'dart:math' as math;
+import 'package:flutter/material.dart';
+import '../app/theme.dart';
+import '../services/workspace_controller.dart';
+
+Future<T?> panel<T>(BuildContext context,String title,Widget Function(BuildContext) builder) =>
+  showModalBottomSheet<T>(context:context,isScrollControlled:true,useSafeArea:true,
+    constraints:const BoxConstraints(maxWidth:680),builder:(context)=>Padding(
+      padding:EdgeInsets.only(bottom:MediaQuery.viewInsetsOf(context).bottom),
+      child:ConstrainedBox(constraints:BoxConstraints(maxHeight:MediaQuery.sizeOf(context).height*.88),
+        child:Column(mainAxisSize:MainAxisSize.min,children:[
+          Padding(padding:const EdgeInsets.only(left:20,right:8),child:Row(children:[
+            Expanded(child:Text(title,style:Theme.of(context).textTheme.titleMedium)),
+            IconButton(tooltip:'닫기',onPressed:()=>Navigator.pop(context),icon:const Icon(Icons.close))])),
+          Flexible(child:SingleChildScrollView(padding:const EdgeInsets.fromLTRB(20,8,20,24),child:builder(context)))]))));
+
+Future<String?> askText(BuildContext context,String title,{String value='',String label='이름',bool multiline=false}) async {
+  final input=TextEditingController(text:value);
+  final result=await panel<String>(context,title,(ctx)=>Column(mainAxisSize:MainAxisSize.min,children:[
+    TextField(controller:input,autofocus:true,minLines:multiline?4:1,maxLines:multiline?8:1,
+      decoration:InputDecoration(labelText:label),onSubmitted:multiline?null:(s){if(s.trim().isNotEmpty)Navigator.pop(ctx,s.trim());}),
+    const SizedBox(height:16),Align(alignment:Alignment.centerRight,child:FilledButton(onPressed:(){
+      if(input.text.trim().isNotEmpty)Navigator.pop(ctx,input.text.trim());},child:const Text('저장')))]));
+  // A closing sheet still owns its TextField during the reverse transition.
+  Future<void>.delayed(const Duration(milliseconds:400),input.dispose);
+  return result;
+}
+Future<bool> confirmDelete(BuildContext context,String message) async => await panel<bool>(context,'삭제',(ctx)=>Column(
+  crossAxisAlignment:CrossAxisAlignment.stretch,children:[Text(message),const SizedBox(height:20),
+  Row(mainAxisAlignment:MainAxisAlignment.end,children:[TextButton(onPressed:()=>Navigator.pop(ctx,false),child:const Text('취소')),
+    FilledButton(onPressed:()=>Navigator.pop(ctx,true),child:const Text('삭제'))])]))??false;
+
+class ToolButton extends StatelessWidget {
+  final String label;
+  final IconData icon;
+  final bool selected;
+  final VoidCallback? onTap,onLongPress;
+  final double size;
+  const ToolButton({super.key,required this.label,required this.icon,this.selected=false,this.onTap,this.onLongPress,this.size=48});
+  @override Widget build(BuildContext context)=>Semantics(label:label,button:true,selected:selected,
+    child:SizedBox(width:size,height:size,child:Material(color:selected?photoYellow:Theme.of(context).colorScheme.surface,
+      borderRadius:BorderRadius.circular(14),child:InkWell(borderRadius:BorderRadius.circular(14),onTap:onTap,onLongPress:onLongPress,
+        child:Tooltip(message:label,child:Icon(icon,color:selected?graphite:null,size:22))))));
+}
+
+Future<int?> colorPanel(BuildContext context,WorkspaceController c,{int? initial}) async {
+  int selected=initial??c.color;
+  final custom=List<int>.from(c.settings['customColors']??[]);
+  final hex=TextEditingController(text:selected.toRadixString(16).substring(2).toUpperCase());
+  double hue=HSVColor.fromColor(Color(selected)).hue,saturation=HSVColor.fromColor(Color(selected)).saturation,
+    value=HSVColor.fromColor(Color(selected)).value;
+  final result=await panel<int>(context,'색상',(ctx)=>StatefulBuilder(builder:(context,set)=>Column(children:[
+    Container(padding:const EdgeInsets.all(12),decoration:BoxDecoration(color:Theme.of(context).scaffoldBackgroundColor,
+      borderRadius:BorderRadius.circular(16)),child:Wrap(spacing:6,runSpacing:6,children:[
+        for(final color in {...baseColors,...custom,...List<int>.from(c.settings['recentColors']??[])})
+          GestureDetector(onTap:()=>Navigator.pop(ctx,color),onLongPress:custom.contains(color)?()async {
+            final answer=await panel<String>(context,'사용자 색상',(inner)=>Column(children:[
+              ListTile(title:const Text('수정'),onTap:()=>Navigator.pop(inner,'edit')),
+              ListTile(title:const Text('삭제'),onTap:()=>Navigator.pop(inner,'delete'))]));
+            if(answer=='delete'){custom.remove(color);c.setting('customColors',custom);set((){});}
+            if(answer=='edit'){set((){selected=color;hex.text=color.toRadixString(16).substring(2).toUpperCase();custom.remove(color);});}
+          }:null,child:Container(width:42,height:42,decoration:BoxDecoration(color:Color(color),borderRadius:BorderRadius.circular(11),
+            border:Border.all(color:color==selected?graphite:Colors.black12,width:color==selected?2:1)))),
+        ToolButton(label:'색상 추가',icon:Icons.add,onTap:(){
+          if(!baseColors.contains(selected)&&!custom.contains(selected))custom.add(selected);
+          c.setting('customColors',custom);set((){});
+        })])),
+    const SizedBox(height:14),
+    GestureDetector(onPanDown:(d){set((){saturation=(d.localPosition.dx/300).clamp(0,1);value=1-(d.localPosition.dy/120).clamp(0,1);
+      selected=HSVColor.fromAHSV(1,hue,saturation,value).toColor().toARGB32();hex.text=selected.toRadixString(16).substring(2).toUpperCase();});},
+      onPanUpdate:(d){set((){saturation=(d.localPosition.dx/300).clamp(0,1);value=1-(d.localPosition.dy/120).clamp(0,1);
+        selected=HSVColor.fromAHSV(1,hue,saturation,value).toColor().toARGB32();hex.text=selected.toRadixString(16).substring(2).toUpperCase();});},
+      child:Container(width:300,height:120,decoration:BoxDecoration(gradient:LinearGradient(colors:[Colors.white,HSVColor.fromAHSV(1,hue,1,1).toColor()])),
+        child:Container(decoration:const BoxDecoration(gradient:LinearGradient(begin:Alignment.topCenter,end:Alignment.bottomCenter,colors:[Colors.transparent,Colors.black])))))),
+    Slider(value:hue,max:360,onChanged:(v)=>set((){hue=v;selected=HSVColor.fromAHSV(1,hue,saturation,value).toColor().toARGB32();hex.text=selected.toRadixString(16).substring(2).toUpperCase();})),
+    Row(children:[Container(width:40,height:40,color:Color(selected)),const SizedBox(width:12),Expanded(child:TextField(controller:hex,
+      decoration:const InputDecoration(prefixText:'#',labelText:'HEX'),maxLength:6,onChanged:(v){final n=int.tryParse(v,radix:16);if(n!=null&&v.length==6)set(()=>selected=0xff000000|n);})),
+      const SizedBox(width:12),FilledButton(onPressed:()=>Navigator.pop(ctx,selected),child:const Text('적용'))])])));
+  Future<void>.delayed(const Duration(milliseconds:400),hex.dispose);
+  if(result!=null){final recent=List<int>.from(c.settings['recentColors']??[])..remove(result);recent.insert(0,result);c.setting('recentColors',recent.take(math.min(8,recent.length)).toList());}
+  return result;
+}

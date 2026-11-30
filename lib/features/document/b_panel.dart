@@ -1,0 +1,117 @@
+import 'dart:math' as math;
+import 'package:flutter/material.dart';
+import '../../app/theme.dart';
+import '../../models/workspace.dart';
+import '../../services/pdf_service.dart';
+import '../../services/workspace_controller.dart';
+import '../../widgets/panels.dart';
+import 'page_surface.dart';
+
+class BPanel extends StatefulWidget {
+  final WorkspaceController controller;
+  final PdfService? pdf;
+  final VoidCallback onImport;
+  final void Function(List<NotePage>) onExtract;
+  const BPanel({super.key,required this.controller,required this.onImport,required this.onExtract,this.pdf});
+  @override State<BPanel> createState()=>_BPanelState();
+}
+class _BPanelState extends State<BPanel> {
+  WorkspaceController get c=>widget.controller;
+  final selected=<String>{};
+  bool bookmarks=false,script=false;
+  String? scriptPage;
+  TextEditingController? scriptInput;
+  @override void dispose(){scriptInput?.dispose();super.dispose();}
+  @override Widget build(BuildContext context) {
+    final level=(c.session['bLevel'] as int? ?? 0),isDoc=c.inDocuments;
+    return Material(color:Theme.of(context).colorScheme.surface,elevation:1,borderRadius:BorderRadius.circular(18),clipBehavior:Clip.antiAlias,child:Column(children:[
+      SizedBox(height:48,child:Row(children:[
+        Expanded(child:InkWell(onTap:()=>c.state('bLevel',(level+1)%3),onLongPress:()=>c.state('bVisible',false),
+          child:Center(child:Icon(level==0?Icons.view_sidebar_outlined:level==1?Icons.view_comfy_outlined:Icons.dashboard_outlined,size:20)))),
+        if(level>0)IconButton(tooltip:'B창 닫기',onPressed:()=>c.state('bVisible',false),icon:const Icon(Icons.close,size:18))])),
+      if(isDoc)...[
+        if(level>0)Row(children:[Expanded(child:TextButton(onPressed:()=>setState(()=>bookmarks=!bookmarks),child:Text(bookmarks?'책갈피':'전체'))),
+          IconButton(tooltip:script?'페이지':'대본',onPressed:()=>setState(()=>script=!script),icon:Icon(script?Icons.view_agenda_outlined:Icons.notes))]),
+        if(!script&&level==2)SingleChildScrollView(scrollDirection:Axis.horizontal,child:Row(children:[
+          ToolButton(label:'PDF 삽입 · 병합',icon:Icons.playlist_add,onTap:c.locked?null:widget.onImport),
+          ToolButton(label:'페이지 복제',icon:Icons.copy,onTap:()=>c.duplicatePages(_ids)),
+          ToolButton(label:'페이지 회전',icon:Icons.rotate_right,onTap:(){if(c.locked)return;c.checkpoint();for(final p in c.active!.pages.where((p)=>_ids.contains(p.id)))p.quarterTurns=(p.quarterTurns+1)%4;c.changed();}),
+          ToolButton(label:'페이지 추출 · 분할',icon:Icons.call_split,onTap:()=>_extract()),
+          ToolButton(label:'페이지 삭제',icon:Icons.delete_outline,onTap:()=>_delete()),
+        ])),
+        Expanded(child:script?_script():_pages(level)),
+      ]else...[
+        if(level>0)Padding(padding:const EdgeInsets.symmetric(horizontal:8),child:Row(children:[
+          Expanded(child:DropdownButton<String>(isExpanded:true,underline:const SizedBox.shrink(),value:c.session['sort']??'free',items:const [
+            DropdownMenuItem(value:'free',child:Text('자유')),DropdownMenuItem(value:'name',child:Text('이름순')),
+            DropdownMenuItem(value:'created',child:Text('생성순')),DropdownMenuItem(value:'modified',child:Text('수정순'))],onChanged:(v)=>c.state('sort',v))),
+          IconButton(tooltip:'정렬 방향',onPressed:()=>c.state('descending',c.session['descending']!=true),icon:Icon(c.session['descending']==true?Icons.south:Icons.north,size:16))])),
+        if(level>0)Row(mainAxisAlignment:MainAxisAlignment.center,children:[for(final mode in ['large','small','list'])IconButton(tooltip:mode=='large'?'크게':mode=='small'?'작게':'목록',onPressed:()=>c.state('folderView',mode),icon:Icon(mode=='large'?Icons.grid_view:mode=='small'?Icons.apps:Icons.view_list,size:20))]),
+        Expanded(child:_nodes(level)),
+      ]
+    ]));
+  }
+  Set<String> get _ids=>selected.isEmpty?{c.page!.id}:Set.of(selected);
+  Widget _script() {
+    final page=c.page!;
+    if(scriptPage!=page.id){scriptPage=page.id;scriptInput?.dispose();scriptInput=TextEditingController(text:page.script);}
+    return Padding(padding:const EdgeInsets.all(12),child:TextField(controller:scriptInput,expands:true,maxLines:null,minLines:null,
+      readOnly:c.locked,textAlignVertical:TextAlignVertical.top,decoration:const InputDecoration(hintText:'발표 대본',border:InputBorder.none),
+      onChanged:(v){page.script=v;c.changed();}));
+  }
+  Widget _pages(int level) {
+    final doc=c.active!,pages=c.active!.pages.where((p)=>!bookmarks||p.bookmark!=null).toList();
+    return ListView.builder(padding:const EdgeInsets.all(8),itemCount:pages.length,itemBuilder:(context,i){
+      final p=pages[i],index=doc.pages.indexOf(p),current=index==c.pageIndex();
+      final tile=GestureDetector(onTap:(){if(selected.isNotEmpty&&level==2){setState((){if(!selected.add(p.id))selected.remove(p.id);});}else{c.setPage(index);}},
+        onLongPress:()=>_pageMenu(p),child:Container(margin:const EdgeInsets.only(bottom:12),padding:const EdgeInsets.all(5),
+          decoration:BoxDecoration(color:selected.contains(p.id)?photoYellow.withValues(alpha:.25):null,borderRadius:BorderRadius.circular(8),
+            border:Border.all(color:current?photoYellow:Colors.black12,width:current?2:1)),child:Column(children:[
+            AspectRatio(aspectRatio:p.displayWidth/p.displayHeight,child:IgnorePointer(child:RotatedBox(quarterTurns:p.quarterTurns,child:PageSurface(controller:c,documentId:doc.id,pageId:p.id,pdf:widget.pdf,thumbnail:true)))),
+            const SizedBox(height:4),Row(mainAxisAlignment:MainAxisAlignment.center,children:[Text('${index+1}',style:const TextStyle(fontSize:11)),
+              if(p.bookmark!=null)const Icon(Icons.bookmark,size:12),
+              if(p.effects.isNotEmpty)Flexible(child:InkWell(onTap:()=>_effects(p),child:Text(' ${List.generate(math.min(3,p.effects.length),(i)=>['①','②','③'][i]).join()}',style:const TextStyle(fontSize:12))))])])));
+      return DragTarget<List<String>>(onWillAcceptWithDetails:(_)=>!c.locked,onAcceptWithDetails:(d)=>c.reorderPages(d.data,index),
+        builder:(context,candidates,rejected)=>Container(decoration:BoxDecoration(border:candidates.isEmpty?null:const Border(top:BorderSide(color:photoYellow,width:4))),
+          child:level==2?LongPressDraggable<List<String>>(data:selected.contains(p.id)?selected.toList():[p.id],
+            feedback:Material(elevation:4,child:SizedBox(width:90,child:tile)),childWhenDragging:Opacity(opacity:.35,child:tile),child:tile):tile));
+    });
+  }
+  Widget _nodes(int level) {
+    final nodes=c.children(c.folderId),sort=c.session['sort']??'free';
+    if(sort=='name')nodes.sort((a,b)=>a.name.toLowerCase().compareTo(b.name.toLowerCase()));
+    if(sort=='created')nodes.sort((a,b)=>a.created.compareTo(b.created));
+    if(sort=='modified')nodes.sort((a,b)=>a.modified.compareTo(b.modified));
+    if(c.session['descending']==true){final reversed=nodes.reversed.toList();nodes..clear()..addAll(reversed);}
+    void open(WorkspaceNode n){if(n.isFolder)c.focusFolder(n.id);else c.openDocument(n.documentId!);}
+    if(sort=='free'&&level>0&&nodes.isNotEmpty){
+      final minX=nodes.map((n)=>n.x).reduce(math.min)-70,minY=nodes.map((n)=>n.y).reduce(math.min)-50;
+      return InteractiveViewer(constrained:false,minScale:.15,maxScale:2,child:SizedBox(width:math.max(500,nodes.map((n)=>n.x).reduce(math.max)-minX+120),
+        height:math.max(500,nodes.map((n)=>n.y).reduce(math.max)-minY+130),child:Stack(children:[for(final n in nodes)Positioned(left:n.x-minX,top:n.y-minY,
+          child:InkWell(onTap:()=>open(n),child:SizedBox(width:90,child:Column(children:[Icon(n.isFolder?Icons.folder:Icons.description_outlined,color:Color(n.color),size:44),Text(n.name,maxLines:2,overflow:TextOverflow.ellipsis,textAlign:TextAlign.center)]))))])));
+    }
+    final view=c.session['folderView']??'list';
+    if(view=='list'||level==0)return ListView(children:[for(final n in nodes)ListTile(contentPadding:const EdgeInsets.symmetric(horizontal:10),
+      leading:level>0?Icon(n.isFolder?Icons.folder_outlined:Icons.description_outlined,color:Color(n.color)):null,
+      title:level==0?Column(children:[Icon(n.isFolder?Icons.folder_outlined:Icons.description_outlined,color:Color(n.color)),Text(n.name,maxLines:2,overflow:TextOverflow.ellipsis,style:const TextStyle(fontSize:10))]):Text(n.name,maxLines:2,overflow:TextOverflow.ellipsis),onTap:()=>open(n))]);
+    return GridView.count(crossAxisCount:view=='large'?2:3,childAspectRatio:.85,children:[for(final n in nodes)InkWell(onTap:()=>open(n),child:Column(mainAxisAlignment:MainAxisAlignment.center,children:[
+      Icon(n.isFolder?Icons.folder_outlined:Icons.description_outlined,color:Color(n.color),size:view=='large'?48:32),Text(n.name,maxLines:2,textAlign:TextAlign.center,overflow:TextOverflow.ellipsis,style:const TextStyle(fontSize:11))]))]);
+  }
+  Future<void> _pageMenu(NotePage p) async {
+    await panel<void>(context,'페이지 ${c.active!.pages.indexOf(p)+1}',(ctx)=>Column(children:[
+      ListTile(leading:const Icon(Icons.checklist),title:const Text('선택'),onTap:(){setState(()=>selected.add(p.id));c.state('bLevel',2);Navigator.pop(ctx);}),
+      ListTile(leading:const Icon(Icons.copy),title:const Text('복제'),onTap:(){c.duplicatePages({p.id});Navigator.pop(ctx);}),
+      ListTile(leading:const Icon(Icons.rotate_right),title:const Text('회전'),onTap:(){c.mutatePage((page)=>page.quarterTurns=(page.quarterTurns+1)%4,pageId:p.id);Navigator.pop(ctx);}),
+      ListTile(leading:const Icon(Icons.bookmark_outline),title:const Text('책갈피'),onTap:()async{Navigator.pop(ctx);final name=await askText(context,'책갈피',value:p.bookmark??'페이지 ${c.active!.pages.indexOf(p)+1}');if(name!=null)c.mutatePage((page)=>page.bookmark=name,pageId:p.id);}),
+      ListTile(leading:const Icon(Icons.delete_outline),title:const Text('삭제'),onTap:()async{Navigator.pop(ctx);if(await confirmDelete(context,'이 페이지를 삭제할까요?'))c.deletePages({p.id});})]));
+  }
+  Future<void> _delete()async{if(c.locked)return;if(await confirmDelete(context,'선택한 ${_ids.length}개 페이지를 삭제할까요?')){c.deletePages(_ids);setState(()=>selected.clear());}}
+  void _extract(){final pages=c.active!.pages.where((p)=>_ids.contains(p.id)).map((p)=>p.duplicate()).toList();widget.onExtract(pages);}
+  void _effects(NotePage p) {
+    panel<void>(context,'애니메이션 순서',(ctx)=>SizedBox(height:math.min(360,p.effects.length*64.0),child:StatefulBuilder(builder:(context,set)=>ReorderableListView.builder(
+      shrinkWrap:true,itemCount:p.effects.length,onReorder:(a,b){if(c.locked)return;c.checkpoint();if(b>a)b--;final effect=p.effects.removeAt(a);p.effects.insert(b,effect);c.changed();set((){});},
+      itemBuilder:(context,i)=>ListTile(key:ValueKey(p.effects[i].id),leading:Text('${i+1}'),title:Text(['나타나기','사라지기','페이드','이동'][p.effects[i].kind.index]),
+        trailing:Row(mainAxisSize:MainAxisSize.min,children:[IconButton(tooltip:'자동 실행',onPressed:(){if(c.locked)return;p.effects[i].automatic=!p.effects[i].automatic;c.changed();set((){});},icon:Icon(p.effects[i].automatic?Icons.play_circle:Icons.touch_app)),
+          IconButton(tooltip:'효과 삭제',onPressed:(){if(c.locked)return;c.checkpoint();p.effects.removeAt(i);c.changed();set((){});},icon:const Icon(Icons.close))]))))));
+  }
+}

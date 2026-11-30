@@ -1,0 +1,49 @@
+name: Flutter verification
+on:
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: flutter-verify-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    env:
+      UI_REVIEW_DIR: ${{ github.workspace }}/.review
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+      - name: Flutter version
+        run: flutter --version
+      - name: Generate native runners
+        run: dart tool/bootstrap.dart windows android
+      - name: Dependencies
+        run: flutter pub get
+      - name: Analyze
+        run: flutter analyze
+      - name: Tests and UI review
+        run: flutter test --reporter expanded
+      - name: Windows native build
+        run: flutter build windows --release
+      - name: Record UI review
+        if: always()
+        shell: pwsh
+        run: |
+          if (!(Test-Path $env:UI_REVIEW_DIR)) { exit 0 }
+          foreach ($file in (Get-ChildItem $env:UI_REVIEW_DIR -Filter '*.png' | Sort-Object Name)) {
+            $sha=(Get-FileHash $file.FullName -Algorithm SHA256).Hash
+            $encoded=[Convert]::ToBase64String([IO.File]::ReadAllBytes($file.FullName))
+            Write-Output ('UI_REVIEW_IMAGE {0} {1} {2}' -f $file.Name,$encoded.Length,$sha)
+            for ($offset=0; $offset -lt $encoded.Length; $offset+=2048) {
+              Write-Output ('UI_REVIEW_PNG {0} {1} {2}' -f $file.Name,$offset,$encoded.Substring($offset,[Math]::Min(2048,$encoded.Length-$offset)))
+            }
+          }

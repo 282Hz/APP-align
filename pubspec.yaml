@@ -1,0 +1,29 @@
+name: align_notes
+description: A local learning and research workspace by 282Hz.
+publish_to: none
+version: 0.1.0+1
+environment:
+  sdk: '>=3.14.0 <4.0.0'
+  flutter: '>=3.50.0'
+dependencies:
+  flutter:
+    sdk: flutter
+  flutter_localizations:
+    sdk: flutter
+  path_provider: ^2.1.5
+  file_picker: ^13.3.3
+  archive: ^4.0.7
+  crypto: ^3.0.7
+  image: ^4.5.4
+  pdfrx: 3.2.0
+  pdf: ^3.11.3
+  xml: ^6.6.1
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+  integration_test:
+    sdk: flutter
+  flutter_lints: ^5.0.0
+flutter:
+  uses-material-design: true
+
