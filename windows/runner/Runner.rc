@@ -89,13 +89,13 @@ BEGIN
     BEGIN
         BLOCK "040904e4"
         BEGIN
-            VALUE "CompanyName", "com.twoeighthertz" "\0"
-            VALUE "FileDescription", "align_notes" "\0"
+            VALUE "CompanyName", "282Hz" "\0"
+            VALUE "FileDescription", "Align Notes" "\0"
             VALUE "FileVersion", VERSION_AS_STRING "\0"
             VALUE "InternalName", "align_notes" "\0"
             VALUE "LegalCopyright", "Copyright (C) 2026 com.twoeighthertz. All rights reserved." "\0"
             VALUE "OriginalFilename", "align_notes.exe" "\0"
-            VALUE "ProductName", "align_notes" "\0"
+            VALUE "ProductName", "Align Notes" "\0"
             VALUE "ProductVersion", VERSION_AS_STRING "\0"
         END
     END

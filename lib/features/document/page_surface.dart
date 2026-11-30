@@ -193,21 +193,30 @@ class _PageSurfaceState extends State<PageSurface> with SingleTickerProviderStat
   }
   Future<void> _findFigure(String number) async {
     final doc=c.data.documents[widget.documentId]!;
+    final known=(doc.metadata['figures'] as Map?)?[number];if(known is String){c.data.figures.add(FigureWindow(assets:[known]));c.changed();return;}
     for(final p in doc.pages){final hits=await widget.pdf!.text(p);
       final caption=hits.where((h)=>RegExp('^(Fig(ure)?[.]?\\s*$number(?:[. :]|\\b)|그림\\s*$number)',caseSensitive:false).hasMatch(h.text.trim())).firstOrNull;
       if(caption!=null){if(!mounted)return;
-        c.setPage(doc.pages.indexOf(p));
+        
         // Caption geometry provides a conservative candidate, which the user
         // can replace with an exact region using the Figure selection tool.
         final top=math.max(0.0,caption.rect.top-math.min(p.height*.55,420));
-        await _figureForPage(p,Rect.fromLTRB(20,top,p.width-20,caption.rect.top));return;
+        await _figureForPage(p,Rect.fromLTRB(20,top,p.width-20,caption.rect.top),number:number);return;
       }
     }
     if(mounted){ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content:Text('Figure 영역을 직접 지정해 주세요.')));c.setTool(InkTool.figure);}
   }
-  Future<void> _figureForPage(NotePage p,Rect rect)async{
+  Future<void> _figureForPage(NotePage p,Rect rect,{String? number})async{
     if(rect.height<10)return;final hash=await widget.pdf!.extractFigure(p,rect);if(hash==null||!mounted)return;
-    c.data.figures.add(FigureWindow(assets:[hash]));c.changed();
+    await panel<void>(context,'Figure',(ctx)=>Column(children:[
+      SizedBox(height:220,child:Image.file(widget.pdf!.asset(hash),fit:BoxFit.contain)),
+      Row(mainAxisAlignment:MainAxisAlignment.end,children:[
+        ToolButton(label:'영역 다시 지정',icon:Icons.crop_free,onTap:(){Navigator.pop(ctx);c.setPage(c.data.documents[widget.documentId]!.pages.indexOf(p));c.setTool(InkTool.figure);}),
+        const SizedBox(width:12),ToolButton(label:'그림 띄우기',icon:Icons.check,onTap:(){
+          if(number!=null)(c.data.documents[widget.documentId]!.metadata['figures']??=<String,dynamic>{})[number]=hash;
+          c.data.figures.add(FigureWindow(assets:[hash]));c.changed();Navigator.pop(ctx);
+        })])
+    ]));
   }
   Future<void> _selectionMenu() async {
     if(!mounted||selected.isEmpty)return;
@@ -297,6 +306,9 @@ class InkPainter extends CustomPainter {
   InkPainter(this.page,this.controller,{this.selected=const {},this.draft,this.selection=const [],this.scale=1,this.guides=const [],this.effectStep=999,this.presenting=false,this.progress=1,this.transitionIndex=-1,this.transitionForward=true});
   @override void paint(Canvas canvas,Size size) {
     canvas.save();canvas.scale(scale);
+    final focus=controller.session['focusHit'] as Map?;
+    if(!presenting&&focus?['page']==page.id){final r=focus!['rect'] as List;
+      canvas.drawRect(Rect.fromLTWH((r[0] as num).toDouble(),(r[1] as num).toDouble(),(r[2] as num).toDouble(),(r[3] as num).toDouble()).inflate(2),Paint()..color=photoYellow.withValues(alpha:.3));}
     for(final o in page.objects.where((o)=>o.kind=='mask'))canvas.drawRect(o.rect,Paint()..color=Color(page.paperColor));
     if(!controller.hideInk){for(final stroke in page.strokes)drawStroke(canvas,stroke);if(draft!=null)drawStroke(canvas,draft!);}
     for(final o in page.objects.where((o)=>o.kind!='mask')){

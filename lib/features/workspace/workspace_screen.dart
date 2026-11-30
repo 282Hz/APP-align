@@ -28,7 +28,7 @@ class _WorkspaceScreenState extends State<WorkspaceScreen> with WidgetsBindingOb
   final searchInput=TextEditingController();
   Timer? writing;
   bool isWriting=false;
-  List<({WorkspaceNode node,NotePage? page,String text})> results=[];
+  List<({WorkspaceNode node,NotePage? page,String text,Rect? rect})> results=[];
   int searchGeneration=0;
   @override void initState(){super.initState();WidgetsBinding.instance.addObserver(this);c.session['laser']=false;}
   @override void dispose(){WidgetsBinding.instance.removeObserver(this);searchInput.dispose();writing?.cancel();super.dispose();}
@@ -258,18 +258,18 @@ class _WorkspaceScreenState extends State<WorkspaceScreen> with WidgetsBindingOb
   Future<void> _search(String value)async{
     query=value;final generation=++searchGeneration;
     if(value.trim().isEmpty){setState(()=>results=[]);return;}
-    final q=value.toLowerCase(),found=<({WorkspaceNode node,NotePage? page,String text})>[];
+    final q=value.toLowerCase(),found=<({WorkspaceNode node,NotePage? page,String text,Rect? rect})>[];
     final scope=c.session['searchAll']!=false?c.data.nodes:[...c.children(c.folderId),if(c.folderId!=null)...c.descendants(c.folderId!)];
     for(final n in scope.toSet()){
       if(generation!=searchGeneration)return;
-      if(n.name.toLowerCase().contains(q)||n.tags.any((t)=>t.toLowerCase().contains(q)))found.add((node:n,page:null,text:n.name));
+      if(n.name.toLowerCase().contains(q)||n.tags.any((t)=>t.toLowerCase().contains(q)))found.add((node:n,page:null,text:n.name,rect:null));
       final doc=c.data.documents[n.documentId];if(doc==null)continue;
       for(final p in doc.pages){
         if(generation!=searchGeneration)return;
-        final texts=[p.recognizedText,if(p.bookmark!=null)p.bookmark!,...p.objects.map((o)=>o.text)];
-        if(widget.pdf!=null&&p.source!=null){try{texts.addAll((await widget.pdf!.text(p)).map((t)=>t.text));}catch(_){}}
-        final match=texts.where((t)=>t.toLowerCase().contains(q)).firstOrNull;
-        if(match!=null)found.add((node:n,page:p,text:match));if(found.length>=200)break;
+        final texts=<({String text,Rect? rect})>[(text:p.recognizedText,rect:null),if(p.bookmark!=null)(text:p.bookmark!,rect:null),...p.objects.map((o)=>(text:o.text,rect:o.rect))];
+        if(widget.pdf!=null&&p.source!=null){try{texts.addAll((await widget.pdf!.text(p)).map((t)=>(text:t.text,rect:t.rect)));}catch(_){}}
+        final match=texts.where((t)=>t.text.toLowerCase().contains(q)).firstOrNull;
+        if(match!=null)found.add((node:n,page:p,text:match.text,rect:match.rect));if(found.length>=200)break;
       }if(found.length>=200)break;
     }
     if(mounted&&generation==searchGeneration)setState(()=>results=found);
@@ -279,7 +279,7 @@ class _WorkspaceScreenState extends State<WorkspaceScreen> with WidgetsBindingOb
     TextButton(onPressed:(){c.state('searchAll',true);_search(query);},child:const Text('전체'))]),
     Expanded(child:ListView.builder(itemCount:results.length,itemBuilder:(context,i){final result=results[i];return ListTile(
       leading:Icon(result.node.isFolder?Icons.folder_outlined:Icons.description_outlined),title:Text(result.node.name),subtitle:Text(result.text,maxLines:2,overflow:TextOverflow.ellipsis),
-      onTap:(){setState(()=>searching=false);if(result.node.isFolder)c.focusFolder(result.node.id);else{c.openDocument(result.node.documentId!);if(result.page!=null)c.setPage(c.active!.pages.indexOf(result.page!));}});})),
+      onTap:(){setState(()=>searching=false);if(result.node.isFolder)c.focusFolder(result.node.id);else{c.openDocument(result.node.documentId!);if(result.page!=null){c.setPage(c.active!.pages.indexOf(result.page!));if(result.rect!=null)c.state('focusHit',{'nonce':DateTime.now().microsecondsSinceEpoch,'doc':c.activeId,'page':result.page!.id,'rect':[result.rect!.left,result.rect!.top,result.rect!.width,result.rect!.height]});}}});})),
   ]);
   void _pageSettings(){
     if(c.page==null)return;final current=c.page!;var background=current.background,layout=current.layout,all=false,landscape=current.width>current.height,fill=false;

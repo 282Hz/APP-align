@@ -31,17 +31,38 @@ class PdfService {
   final LinkedHashMap<String,Uint8List> _images=LinkedHashMap();
   final Map<String,Future<Uint8List?>> _pending={};
   int _bytes=0;
+  final _leases=<String,int>{};
+  final _recent=LinkedHashMap<String,bool>();
   static const maxCacheBytes=40*1024*1024;
   PdfService(this.store);
   Future<rx.PdfDocument> source(String hash) => _documents.putIfAbsent(hash,() async {
     try {return await rx.PdfDocument.openFile(store.blobPath(hash));}
     catch(_){_documents.remove(hash);rethrow;}
   });
+  Future<T> _using<T>(String hash,Future<T> Function(rx.PdfDocument) action) async {
+    _leases[hash]=(_leases[hash]??0)+1;_recent.remove(hash);_recent[hash]=true;
+    try{return await action(await source(hash));}
+    finally{_leases[hash]=(_leases[hash]??1)-1;await _prune();}
+  }
+  Future<void> _prune()async{
+    for(final hash in _recent.keys.toList()){
+      if(_documents.length<=4)break;
+      if((_leases[hash]??0)>0)continue;
+      final future=_documents.remove(hash);_recent.remove(hash);
+      if(future!=null){try{await(await future).dispose();}catch(_){}}
+    }
+  }
   Future<List<NotePage>> importPdf(Uint8List bytes) async {
     final hash=await store.putBlob(bytes);
-    final doc=await source(hash);
-    return [for(var i=0;i<doc.pages.length;i++)NotePage(source:hash,sourcePage:i,
+    return _using(hash,(doc) async {
+    final pages=[for(var i=0;i<doc.pages.length;i++)NotePage(source:hash,sourcePage:i,
       width:doc.pages[i].width,height:doc.pages[i].height)];
+    final pending=List<rx.PdfOutlineNode>.of(await doc.loadOutline());
+    while(pending.isNotEmpty){final entry=pending.removeLast();final destination=entry.dest?.pageNumber;
+      if(destination!=null&&destination>0&&destination<=pages.length)pages[destination-1].bookmark??=entry.title;
+      pending.addAll(entry.children);
+    }
+    return pages;});
   }
   Future<Uint8List?> render(NotePage p,{double width=1000,Rect? crop}) async {
     if(p.source==null)return null;
@@ -51,7 +72,7 @@ class PdfService {
     if(cached!=null){_images[key]=cached;return cached;}
     return _pending.putIfAbsent(key,()async {
       try {
-        final doc=await source(p.source!);final page=doc.pages[p.sourcePage];
+        return await _using(p.source!,(doc)async {final page=doc.pages[p.sourcePage];
         final scale=w/page.width;
         final area=crop??Rect.fromLTWH(0,0,page.width,page.height);
         final image=await page.render(x:(area.left*scale).round(),y:(area.top*scale).round(),
@@ -64,7 +85,7 @@ class PdfService {
           _images[key]=bytes;_bytes+=bytes.length;
           while(_bytes>maxCacheBytes&&_images.length>1){final old=_images.remove(_images.keys.first)!;_bytes-=old.length;}
           return bytes;
-        }finally{image.dispose();}
+        }finally{image.dispose();}});
       }finally{_pending.remove(key);}
     });
   }
@@ -72,7 +93,7 @@ class PdfService {
     if(p.source==null)return [];
     final key='${p.source}:${p.sourcePage}';
     final hits=await _textCache.putIfAbsent(key,()async {
-      final doc=await source(p.source!);final page=doc.pages[p.sourcePage];
+      return _using(p.source!,(doc)async {final page=doc.pages[p.sourcePage];
       final text=await page.loadStructuredText();
       if(text.fragments.isNotEmpty)return [for(final f in text.fragments)TextHit(f.text,f.bounds.toRect(page:page))];
       final cached=File('${store.root.path}/ocr-${p.source}-${p.sourcePage}.json');
@@ -87,7 +108,7 @@ class PdfService {
         final hits=[for(final line in lines)TextHit(line.text,Rect.fromLTWH(line.rect.left*scale,line.rect.top*scale,line.rect.width*scale,line.rect.height*scale))];
         await cached.writeAsString(jsonEncode(hits.map((h)=>{'text':h.text,'x':h.rect.left,'y':h.rect.top,'w':h.rect.width,'h':h.rect.height}).toList()),flush:true);
         return hits;
-      }finally{if(await file.exists())await file.delete();}
+      }finally{if(await file.exists())await file.delete();}});
     });
     return [for(final h in hits)TextHit(h.text,Rect.fromLTWH(h.rect.left*p.sourceScale+p.sourceX,h.rect.top*p.sourceScale+p.sourceY,h.rect.width*p.sourceScale,h.rect.height*p.sourceScale))];
   }
@@ -99,6 +120,8 @@ class PdfService {
   Future<Uint8List> assemble(List<NotePage> pages,Future<Uint8List> Function(NotePage) blank) async {
     final output=await rx.PdfDocument.createNew(sourceName:'align-export');
     final temporary=<rx.PdfDocument>[];
+    final held=pages.map((p)=>p.source).whereType<String>().toSet();
+    for(final hash in held)_leases[hash]=(_leases[hash]??0)+1;
     try {
       final ordered=<rx.PdfPage>[];
       for(final p in pages) {
@@ -138,7 +161,7 @@ class PdfService {
       });
       await output.reloadPages();
       return await output.encodePdf();
-    }finally{await output.dispose();for(final d in temporary){await d.dispose();}}
+    }finally{await output.dispose();for(final d in temporary){await d.dispose();}for(final hash in held)_leases[hash]=(_leases[hash]??1)-1;await _prune();}
   }
   Future<ui.Image> decode(Uint8List bytes) async {
     final codec=await ui.instantiateImageCodec(bytes);
@@ -147,7 +170,7 @@ class PdfService {
   Future<void> trim({Set<String> keep=const {}}) async {
     _images.clear();_bytes=0;_textCache.clear();
     for(final hash in _documents.keys.toList()) {
-      if(!keep.contains(hash)){final f=_documents.remove(hash)!;final d=await f;await d.dispose();}
+      if(!keep.contains(hash)&&(_leases[hash]??0)==0&&!_pending.keys.any((k)=>k.startsWith('$hash:'))){final f=_documents.remove(hash)!;final d=await f;await d.dispose();}
     }
   }
   Future<void> dispose()=>trim();

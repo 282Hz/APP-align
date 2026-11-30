@@ -161,7 +161,7 @@ class TransferService {
   Future<Uint8List> renderObject(PageObject object) async {
     final recorder = ui.PictureRecorder();
     final canvas = Canvas(recorder);
-    const scale = 2.0;
+    final scale=math.min(2.0,math.min(4096/math.max(object.width,object.height),math.sqrt(8000000/(object.width*object.height))));
     canvas.scale(scale);
     if (object.kind == 'image' && object.asset != null) {
       final image = await pdfs.decode(
@@ -209,7 +209,7 @@ class TransferService {
     bool annotations = true,
     double maxWidth = 1800,
   }) async {
-    final scale = math.min(maxWidth / p.width, 3.0),
+    final scale = math.min(math.min(maxWidth / p.width, 3.0),math.min(8192/math.max(p.width,p.height),math.sqrt(8000000/(p.width*p.height)))),
         w = (p.width * scale).round(),
         h = (p.height * scale).round();
     final recorder = ui.PictureRecorder(), canvas = Canvas(recorder);

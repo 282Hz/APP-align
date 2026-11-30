@@ -35,6 +35,7 @@ class _DocumentViewState extends State<DocumentView> {
   Timer? saveTimer;
   double _previous = 0, renderWidth = 700;
   int _requested = -1;
+  int? _focusNonce;
   double _pull = 0;
   bool _touch = false;
   @override
@@ -122,7 +123,13 @@ class _DocumentViewState extends State<DocumentView> {
       builder: (context, box) {
         final margin = box.maxWidth < 500 ? 16.0 : 72.0;
         renderWidth = math.max(100, math.min(950, box.maxWidth - margin));
-        return Listener(
+        final hit=c.session['focusHit'] as Map?;
+      if(hit!=null&&hit['doc']==widget.documentId&&hit['nonce']!=_focusNonce){
+        _focusNonce=hit['nonce'] as int;
+        final target=doc.pages.indexWhere((p)=>p.id==hit['page']);
+        if(target>=0)WidgetsBinding.instance.addPostFrameCallback((_){if(scroll.hasClients)scroll.animateTo((pageOffset(target)+(hit['rect'][1] as num)*renderWidth/doc.pages[target].width-box.maxHeight*.25).clamp(0,scroll.position.maxScrollExtent),duration:const Duration(milliseconds:260),curve:Curves.easeOutCubic);});
+      }
+      return Listener(
           onPointerDown: (e) => _touch = e.kind == PointerDeviceKind.touch,
           onPointerUp: (_) {
             if (_pull > 105 && !c.locked) {
