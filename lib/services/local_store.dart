@@ -24,6 +24,9 @@ class LocalStore {
   Future<void> _queue = Future.value();
   bool recovered = false;
   int _generation = 0;
+  final Set<String> _pendingBlobs = {};
+  DateTime? _lastCompaction;
+  static final _blobName = RegExp(r'^[a-f0-9]{64}$');
   LocalStore(this.root);
   static Future<LocalStore> open() async {
     final base = await getApplicationSupportDirectory();
@@ -39,8 +42,13 @@ class LocalStore {
     return '${root.path}/blobs/$hash';
   }
 
-  Future<String> putBlob(Uint8List bytes) async {
+  Future<String> putBlob(Uint8List bytes) => _putBlob(bytes, pin: true);
+
+  Future<String> _putBlob(Uint8List bytes, {required bool pin}) async {
     final hash = sha256.convert(bytes).toString();
+    // Asset pins last for this process: the same content may belong to an
+    // import still open in a picker even if another document references it.
+    if (pin) _pendingBlobs.add(hash);
     final f = File(blobPath(hash));
     if (!await f.exists()) {
       await f.parent.create(recursive: true);
@@ -114,7 +122,7 @@ class LocalStore {
         final hashes = <String>[];
         for (final page in doc['pages'] as List) {
           final encoded = await _encodePage(page as Json);
-          hashes.add(await putBlob(encoded));
+          hashes.add(await _putBlob(encoded, pin: false));
         }
         doc['pages'] = hashes;
       }
@@ -132,10 +140,79 @@ class LocalStore {
       if (await target.exists()) await target.delete();
       await temp.rename(target.path);
       _generation = next;
+      if (_lastCompaction == null || DateTime.now().difference(_lastCompaction!) > const Duration(minutes: 5)) {
+        // A cleanup failure must not turn an already committed save into an error.
+        try { await _compactUnreferenced(); } on FileSystemException { /* Retry after a later save. */ }
+      }
     });
     _queue = result.catchError((Object _) {});
     return result;
   }
 
   Future<void> flush() => _queue;
+
+  /// Reclaims obsolete page versions while preserving both recoverable
+  /// generations, original assets, and imports not yet published in a manifest.
+  /// Explicit calls join the save queue, so no manifest can change mid-sweep.
+  Future<void> compact({Duration minimumAge = const Duration(minutes: 2)}) {
+    final result = _queue.then((_) => _compactUnreferenced(minimumAge: minimumAge));
+    _queue = result.catchError((Object _) {});
+    return result;
+  }
+
+  void _findHashes(Object? value, Set<String> result) {
+    if (value is String) {
+      if (_blobName.hasMatch(value)) result.add(value);
+    } else if (value is List) {
+      for (final item in value) { _findHashes(item, result); }
+    } else if (value is Map) {
+      for (final item in value.values) { _findHashes(item, result); }
+    }
+  }
+
+  Future<void> _compactUnreferenced({Duration minimumAge = const Duration(minutes: 2)}) async {
+    final referenced = <String>{};
+    var manifests = 0;
+    final validatedPages = <String>{};
+    try {
+      for (final slot in [0, 1]) {
+        final file = File('${root.path}/workspace.$slot.json');
+        if (!await file.exists()) continue;
+        final envelope = jsonDecode(await file.readAsString()) as Json;
+        final payload = envelope['payload'] as String;
+        if (sha256.convert(utf8.encode(payload)).toString() != envelope['sha256']) return;
+        final manifest = jsonDecode(payload) as Json;
+        _findHashes(manifest, referenced);
+        for (final doc in (manifest['documents'] as Map).values) {
+          for (final value in doc['pages'] as List) {
+            final hash = value as String;
+            if (!validatedPages.add(hash)) continue;
+            final bytes = await File(blobPath(hash)).readAsBytes();
+            if (sha256.convert(bytes).toString() != hash) return;
+            _findHashes(jsonDecode(utf8.decode(bytes)), referenced);
+          }
+        }
+        manifests++;
+      }
+    } on Object {
+      // Damaged or incomplete history is retained for recovery, never guessed.
+      return;
+    }
+    if (manifests == 0) return;
+    final directory = Directory('${root.path}/blobs');
+    if (!await directory.exists()) return;
+    final cutoff = DateTime.now().subtract(minimumAge);
+    await for (final entry in directory.list(followLinks: false)) {
+      if (entry is! File) continue;
+      final hash = entry.uri.pathSegments.last;
+      if (!_blobName.hasMatch(hash) || referenced.contains(hash) || _pendingBlobs.contains(hash)) continue;
+      final stat = await entry.stat();
+      if (!stat.modified.isBefore(cutoff)) continue;
+      // Check live pins again: an import may have started during the stat call.
+      if (_pendingBlobs.contains(hash)) continue;
+      try { await entry.delete(); } on FileSystemException { /* Open native asset; keep it. */ }
+    }
+    _lastCompaction = DateTime.now();
+  }
+
 }
