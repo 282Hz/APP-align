@@ -71,7 +71,7 @@ Future<int?> colorPanel(BuildContext context,WorkspaceController c,{int? initial
       onPanUpdate:(d){set((){saturation=(d.localPosition.dx/300).clamp(0,1);value=1-(d.localPosition.dy/120).clamp(0,1);
         selected=HSVColor.fromAHSV(1,hue,saturation,value).toColor().toARGB32();hex.text=selected.toRadixString(16).substring(2).toUpperCase();});},
       child:Container(width:300,height:120,decoration:BoxDecoration(gradient:LinearGradient(colors:[Colors.white,HSVColor.fromAHSV(1,hue,1,1).toColor()])),
-        child:Container(decoration:const BoxDecoration(gradient:LinearGradient(begin:Alignment.topCenter,end:Alignment.bottomCenter,colors:[Colors.transparent,Colors.black])))))),
+        child:Container(decoration:const BoxDecoration(gradient:LinearGradient(begin:Alignment.topCenter,end:Alignment.bottomCenter,colors:[Colors.transparent,Colors.black]))))),
     Slider(value:hue,max:360,onChanged:(v)=>set((){hue=v;selected=HSVColor.fromAHSV(1,hue,saturation,value).toColor().toARGB32();hex.text=selected.toRadixString(16).substring(2).toUpperCase();})),
     Row(children:[Container(width:40,height:40,color:Color(selected)),const SizedBox(width:12),Expanded(child:TextField(controller:hex,
       decoration:const InputDecoration(prefixText:'#',labelText:'HEX'),maxLength:6,onChanged:(v){final n=int.tryParse(v,radix:16);if(n!=null&&v.length==6)set(()=>selected=0xff000000|n);})),

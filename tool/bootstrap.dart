@@ -3,7 +3,7 @@ import 'dart:io';
 Future<void> main(List<String> args) async {
   final platforms=args.isEmpty?['android','windows']:args;
   final required=platforms.where((p)=>!File(p=='android'?'android/settings.gradle.kts':'windows/CMakeLists.txt').existsSync()).toList();
-  if(required.isEmpty)return;
+  if(required.isEmpty){await configure();return;}
   final temp=await Directory.systemTemp.createTemp('align-platform-');
   try {
     final result=await Process.run('flutter',['create','--platforms',required.join(','),'--project-name','align_notes','--org','com.twoeighthertz','--no-pub',temp.path],runInShell:Platform.isWindows);
@@ -16,6 +16,11 @@ Future<void> main(List<String> args) async {
         else if(item is File&&!relative.endsWith('local.properties')){await File(target).parent.create(recursive:true);if(!await File(target).exists())await item.copy(target);}
       }
     }
+    await configure();
+  }finally{await temp.delete(recursive:true);}
+}
+
+Future<void> configure() async {
     final manifest=File('android/app/src/main/AndroidManifest.xml');
     if(manifest.existsSync()){var text=await manifest.readAsString();text=text.replaceAll('android:label="align_notes"','android:label="Align Notes"');await manifest.writeAsString(text);}
     final runner=File('windows/runner/main.cpp');
@@ -45,8 +50,12 @@ if (alignKeyFile.exists()) alignKeyProperties.load(FileInputStream(alignKeyFile)
     }
 ''');
         text=text.replaceAll('signingConfig = signingConfigs.getByName("debug")','signingConfig = signingConfigs.getByName(if (alignKeyFile.exists()) "alignRelease" else "debug")');
-        await gradle.writeAsString(prefix+text);
+        final pluginEnd=text.indexOf('\nandroid {');
+        final imports='import java.util.Properties\nimport java.io.FileInputStream\n';
+        final declarations=prefix.substring(imports.length);
+        text=imports+text.substring(0,pluginEnd)+'\n'+declarations+text.substring(pluginEnd);
+        await gradle.writeAsString(text);
       }
     }
-  }finally{await temp.delete(recursive:true);}
+    if(gradle.existsSync()){var text=await gradle.readAsString();if(!text.contains('text-recognition-korean')){text+='\ndependencies { implementation(\"com.google.mlkit:text-recognition-korean:16.0.1\") }\n';await gradle.writeAsString(text);}}
 }

@@ -13,6 +13,8 @@ import 'package:image/image.dart' as img;
 import 'package:pdfrx/pdfrx.dart' as rx;
 import '../models/workspace.dart';
 import 'local_store.dart';
+import 'ocr_service.dart';
+import 'dart:convert';
 
 class TextHit {
   final String text;
@@ -25,6 +27,7 @@ class TextHit {
 class PdfService {
   final LocalStore store;
   final Map<String,Future<rx.PdfDocument>> _documents={};
+  final Map<String,Future<List<TextHit>>> _textCache={};
   final LinkedHashMap<String,Uint8List> _images=LinkedHashMap();
   final Map<String,Future<Uint8List?>> _pending={};
   int _bytes=0;
@@ -67,10 +70,26 @@ class PdfService {
   }
   Future<List<TextHit>> text(NotePage p) async {
     if(p.source==null)return [];
-    final doc=await source(p.source!);final page=doc.pages[p.sourcePage];
-    final text=await page.loadStructuredText();if(text==null)return [];
-    return [for(final f in text.fragments)TextHit(f.text,
-      Rect.fromLTRB(f.bounds.left*p.sourceScale+p.sourceX,(page.height-f.bounds.top)*p.sourceScale+p.sourceY,f.bounds.right*p.sourceScale+p.sourceX,(page.height-f.bounds.bottom)*p.sourceScale+p.sourceY))];
+    final key='${p.source}:${p.sourcePage}';
+    final hits=await _textCache.putIfAbsent(key,()async {
+      final doc=await source(p.source!);final page=doc.pages[p.sourcePage];
+      final text=await page.loadStructuredText();
+      if(text!=null&&text.fragments.isNotEmpty)return [for(final f in text.fragments)TextHit(f.text,f.bounds.toRect(page:page))];
+      final cached=File('${store.root.path}/ocr-${p.source}-${p.sourcePage}.json');
+      if(await cached.exists()){
+        final data=jsonDecode(await cached.readAsString()) as List;
+        return [for(final j in data)TextHit(j['text'],Rect.fromLTWH((j['x'] as num).toDouble(),(j['y'] as num).toDouble(),(j['w'] as num).toDouble(),(j['h'] as num).toDouble()))];
+      }
+      final image=await render(p,width:1600);if(image==null)return <TextHit>[];
+      final file=File('${store.root.path}/ocr-${p.source}-${p.sourcePage}.png');await file.writeAsBytes(image);
+      try{
+        final lines=await OcrService().recognize(file.path),scale=page.width/1600;
+        final hits=[for(final line in lines)TextHit(line.text,Rect.fromLTWH(line.rect.left*scale,line.rect.top*scale,line.rect.width*scale,line.rect.height*scale))];
+        await cached.writeAsString(jsonEncode(hits.map((h)=>{'text':h.text,'x':h.rect.left,'y':h.rect.top,'w':h.rect.width,'h':h.rect.height}).toList()),flush:true);
+        return hits;
+      }finally{if(await file.exists())await file.delete();}
+    });
+    return [for(final h in hits)TextHit(h.text,Rect.fromLTWH(h.rect.left*p.sourceScale+p.sourceX,h.rect.top*p.sourceScale+p.sourceY,h.rect.width*p.sourceScale,h.rect.height*p.sourceScale))];
   }
   Future<String?> extractFigure(NotePage p,Rect rect) async {
     final sourceRect=Rect.fromLTWH((rect.left-p.sourceX)/p.sourceScale,(rect.top-p.sourceY)/p.sourceScale,rect.width/p.sourceScale,rect.height/p.sourceScale);
@@ -126,7 +145,7 @@ class PdfService {
     try{return (await codec.getNextFrame()).image;}finally{codec.dispose();}
   }
   Future<void> trim({Set<String> keep=const {}}) async {
-    _images.clear();_bytes=0;
+    _images.clear();_bytes=0;_textCache.clear();
     for(final hash in _documents.keys.toList()) {
       if(!keep.contains(hash)){final f=_documents.remove(hash)!;final d=await f;await d.dispose();}
     }

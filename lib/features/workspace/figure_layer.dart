@@ -35,8 +35,8 @@ class _FigureState extends State<_Figure> {
   @override Widget build(BuildContext context){
     if(f.assets.isEmpty)return const SizedBox.shrink();
     f.selected=f.selected.clamp(0,f.assets.length-1);
-    final width=f.minimized?56.0:f.width.clamp(80.0,math.max(80,widget.bounds.width-12));
-    final height=f.minimized?56.0:f.height.clamp(70.0,math.max(70,widget.bounds.height-12));
+    final width=(f.minimized?56.0:f.width.clamp(80.0,math.max(80.0,widget.bounds.width-12))).toDouble();
+    final height=(f.minimized?56.0:f.height.clamp(70.0,math.max(70.0,widget.bounds.height-12))).toDouble();
     return Positioned(left:f.x.clamp(0,math.max(0,widget.bounds.width-width)),top:f.y.clamp(0,math.max(0,widget.bounds.height-height)),width:width,height:height,
       child:DragTarget<FigureDrag>(onWillAcceptWithDetails:(d)=>d.data.windowId!=f.id,onAcceptWithDetails:(d){
         final from=c.data.figures.where((w)=>w.id==d.data.windowId).firstOrNull;if(from==null)return;

@@ -18,7 +18,7 @@ class _PresentationViewState extends State<PresentationView> {
   bool chrome=true;
   double ratio=.35;
   Timer? hide,automatic;
-  @override void initState(){super.initState();index=c.pageIndex();ratio=(c.session['scriptRatio'] as num?)?.toDouble()??.35;_schedule();}
+  @override void initState(){super.initState();index=c.pageIndex();ratio=(c.session['scriptRatio'] as num?)?.toDouble()?? .35;_schedule();}
   void _show(){hide?.cancel();setState(()=>chrome=true);hide=Timer(const Duration(seconds:3),(){if(mounted)setState(()=>chrome=false);});}
   void _schedule(){automatic?.cancel();final effects=c.active!.pages[index].effects;
     if(step<effects.length&&effects[step].automatic)automatic=Timer(const Duration(milliseconds:650),next);}

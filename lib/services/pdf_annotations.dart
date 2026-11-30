@@ -2,7 +2,6 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:math' as math;
 import 'dart:typed_data';
-import 'package:flutter/material.dart';
 import '../models/workspace.dart';
 
 /// Adds standard annotations without rasterizing source PDF pages. Input is
@@ -65,8 +64,9 @@ class PdfAnnotations {
   String unicode(String value)=>'<FEFF${value.codeUnits.map((v)=>v.toRadixString(16).padLeft(4,'0')).join()}>';
   int stream(String dictionary,List<int> bytes)=>add('<< $dictionary /Length ${bytes.length} >>\nstream\n${latin1.decode(bytes)}\nendstream');
   int appearance(double width,double height,String commands,{String resources='<< >>'})=>stream('/Type /XObject /Subtype /Form /FormType 1 /BBox [0 0 $width $height] /Resources $resources',latin1.encode(commands));
-  int imageAppearance(double width,double height,int pixelWidth,int pixelHeight,Uint8List rgbBytes) {
-    final image=stream('/Type /XObject /Subtype /Image /Width $pixelWidth /Height $pixelHeight /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /FlateDecode',zlib.encode(rgbBytes));
+  int imageAppearance(double width,double height,int pixelWidth,int pixelHeight,Uint8List rgbBytes,{Uint8List? alpha}) {
+    final mask=alpha==null?null:stream('/Type /XObject /Subtype /Image /Width $pixelWidth /Height $pixelHeight /ColorSpace /DeviceGray /BitsPerComponent 8 /Filter /FlateDecode',zlib.encode(alpha));
+    final image=stream('/Type /XObject /Subtype /Image /Width $pixelWidth /Height $pixelHeight /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /FlateDecode ${mask==null?'':'/SMask ${ref(mask)}'}',zlib.encode(rgbBytes));
     return appearance(width,height,'q $width 0 0 $height 0 0 cm /Im0 Do Q',resources:'<< /XObject << /Im0 ${ref(image)} >> >>');
   }
   void addToPage(int pageId,List<int> annotations) {
@@ -106,10 +106,11 @@ class PdfAnnotations {
     else for(var i=0;i<s.points.length;i++){final p=s.points[i];commands.write('${p.x-r.left} ${r.bottom-p.y} ${i==0?'m':'l'} ');}
     commands.write('S Q');
     final ap=appearance(r.width,r.height,commands.toString(),resources:highlight?'<< /ExtGState << /GS0 << /Type /ExtGState /CA .34 /ca .34 /BM /Multiply >> >> >>':'<< >>');
-    final coords=s.points.map((p)=>'${p.x} ${pageHeight-p.y}').join(' ');
+    final coords=(s.points.length==1?[s.points.first,s.points.first]:s.points).map((p)=>'${p.x} ${pageHeight-p.y}').join(' ');
+    final quadRect=s.bounds.inflate(math.max(width-s.width,0)/2);
     final subtype=highlight?'Highlight':underline?'Underline':'Ink';
-    final quad=(highlight||underline)?'/QuadPoints [${s.bounds.left} ${pageHeight-s.bounds.top-width/2} ${s.bounds.right} ${pageHeight-s.bounds.top-width/2} ${s.bounds.left} ${pageHeight-s.bounds.bottom+width/2} ${s.bounds.right} ${pageHeight-s.bounds.bottom+width/2}]':'/InkList [[$coords]]';
-    return add('<< /Type /Annot /Subtype /$subtype /Rect [$pdfRect] /NM ${unicode(s.id)} /C [${rgb(s.color)}] /CA ${highlight?.34:1} /BS << /W $width /S /S >> $quad /F 4 /AP << /N ${ref(ap)} >> >>');
+    final quad=(highlight||underline)?'/QuadPoints [${quadRect.left} ${pageHeight-quadRect.top} ${quadRect.right} ${pageHeight-quadRect.top} ${quadRect.left} ${pageHeight-quadRect.bottom} ${quadRect.right} ${pageHeight-quadRect.bottom}]':'/InkList [[$coords]]';
+    return add('<< /Type /Annot /Subtype /$subtype /Rect [$pdfRect] /NM ${unicode(s.id)} /C [${rgb(s.color)}] /CA ${highlight? .34:1} /BS << /W $width /S /S >> $quad /F 4 /AP << /N ${ref(ap)} >> >>');
   }
   int pageObject(PageObject o,double pageHeight,{int? appearanceId}) {
     final r=o.rect,pdfRect='${r.left} ${pageHeight-r.bottom} ${r.right} ${pageHeight-r.top}';

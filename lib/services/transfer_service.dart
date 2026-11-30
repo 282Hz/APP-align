@@ -24,11 +24,11 @@ class TransferService {
   final PdfService pdfs;
   TransferService(this.controller,this.pdfs);
   Future<List<({String name,Uint8List bytes})>> pickFiles() async {
-    final result=await FilePicker.platform.pickFiles(allowMultiple:true,type:FileType.custom,
-      allowedExtensions:['pdf','pptx','png','jpg','jpeg','zip','align'],withData:false);
-    if(result==null)return [];
+    final result=await FilePicker.pickFiles(type:FileType.custom,
+      allowedExtensions:['pdf','pptx','png','jpg','jpeg','zip','align']);
+    if(result.isEmpty)return [];
     final files=<({String name,Uint8List bytes})>[];
-    for(final f in result.files){final bytes=f.bytes??(f.path==null?null:await File(f.path!).readAsBytes());if(bytes!=null)files.add((name:f.name,bytes:bytes));}
+    for(final f in result){final bytes=await f.readAsBytes();files.add((name:f.name,bytes:bytes));}
     return files;
   }
   Future<NoteDocument?> import(String name,Uint8List bytes,{bool insert=false}) async {
@@ -71,7 +71,8 @@ class TransferService {
         if(o.kind=='image'&&o.asset!=null||o.kind=='text'||o.kind=='shape'){
           final png=await renderObject(o);final image=await Isolate.run(()=>img.decodePng(png));
           if(image!=null){final rgb=image.getBytes(order:img.ChannelOrder.rgb);
-            ap=writer.imageAppearance(o.width,o.height,image.width,image.height,rgb);}
+            final alpha=Uint8List(image.width*image.height);var pixel=0;for(final p in image){alpha[pixel++]=p.a.toInt();}
+            ap=writer.imageAppearance(o.width,o.height,image.width,image.height,rgb,alpha:alpha);}
         }
         annots.add(writer.pageObject(o,p.height,appearanceId:ap));
       }
@@ -126,8 +127,7 @@ class TransferService {
     }return Uint8List.fromList(ZipEncoder().encode(archive));
   }
   Future<void> saveAs(String name,Uint8List bytes) async {
-    final path=await FilePicker.platform.saveFile(dialogTitle:'내보내기',fileName:safeFilename(name),bytes:bytes);
-    if(path!=null&&!Platform.isAndroid&&!Platform.isIOS)await File(path).writeAsBytes(bytes,flush:true);
+    await FilePicker.saveFile(dialogTitle:'내보내기',fileName:safeFilename(name),bytes:bytes);
   }
   Future<Uint8List> exportWorkspace() async {
     final data=controller.data.toJson(),archive=Archive();final encoded=utf8.encode(jsonEncode(data));

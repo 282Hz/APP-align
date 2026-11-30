@@ -28,21 +28,29 @@ jobs:
         run: dart tool/bootstrap.dart windows android
       - name: Dependencies
         run: flutter pub get
+      - name: Format Dart sources
+        run: dart format lib test integration_test tool/bootstrap.dart
       - name: Record generated project sources
         if: always()
         shell: pwsh
         run: |
-          $paths = @('pubspec.lock')
+          $paths = @('pubspec.lock', 'tool/bootstrap.dart')
+          $paths += Get-ChildItem lib,test,integration_test -Recurse -File -Filter '*.dart' | ForEach-Object { [IO.Path]::GetRelativePath($pwd, $_.FullName).Replace('\','/') }
           $paths += Get-ChildItem android,windows -Recurse -File | Where-Object { $_.Name -ne 'local.properties' -and $_.FullName -notmatch 'ephemeral|[\\/]\.gradle[\\/]' } | ForEach-Object { [IO.Path]::GetRelativePath($pwd, $_.FullName).Replace('\','/') }
           foreach ($path in $paths) {
             if (!(Test-Path -LiteralPath $path -PathType Leaf)) { continue }
             $data=[Convert]::ToBase64String([IO.File]::ReadAllBytes((Join-Path $pwd $path)))
-            Write-Output ('PROJECT_FILE {0} {1}' -f $path,$data)
+            Write-Output ('PROJECT_META {0} {1} {2}' -f $path,$data.Length,(Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash)
+            for ($offset=0; $offset -lt $data.Length; $offset+=2048) {
+              Write-Output ('PROJECT_DATA {0} {1} {2}' -f $path,$offset,$data.Substring($offset,[Math]::Min(2048,$data.Length-$offset)))
+            }
           }
       - name: Analyze
         run: flutter analyze
       - name: Tests and UI review
         run: flutter test --reporter expanded
+      - name: Validate PowerPoint package
+        run: dotnet run --project tool/OpenXmlVerify -- .review/interop.pptx
       - name: Windows native build
         run: flutter build windows --release
       - name: Record UI review

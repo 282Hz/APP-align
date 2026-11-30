@@ -48,7 +48,7 @@ class _PageSurfaceState extends State<PageSurface> {
   @override Widget build(BuildContext context)=>LayoutBuilder(builder:(context,box){
     final p=page;scale=box.maxWidth/p.width;
     final key='${p.source}:${p.sourcePage}:${(box.maxWidth*MediaQuery.devicePixelRatioOf(context)).round()}';
-    if(_sourceKey!=key){_sourceKey=key;_image=widget.pdf?.render(p,width:box.maxWidth*MediaQuery.devicePixelRatioOf(context));_text=widget.pdf?.text(p);}
+    if(_sourceKey!=key){_sourceKey=key;_image=widget.pdf?.render(p,width:box.maxWidth*MediaQuery.devicePixelRatioOf(context));_text=null;}
     return Listener(onPointerDown:_down,onPointerMove:_move,onPointerUp:_up,onPointerCancel:_cancel,
       child:GestureDetector(behavior:HitTestBehavior.opaque,onLongPressStart:widget.thumbnail||widget.presenting?null:(d)=>_longPress(local(d.localPosition)),
         child:RepaintBoundary(child:ColoredBox(color:Color(p.paperColor),child:Stack(clipBehavior:Clip.hardEdge,children:[
@@ -138,8 +138,8 @@ class _PageSurfaceState extends State<PageSurface> {
       final stroke=draft!;
       stroke.points=InkEngine.finish(points,smooth:c.settings['smooth']!=false,dehook:c.settings['dehook']!=false);
       if((stroke.tool==InkTool.highlighter||stroke.tool==InkTool.underline)&&c.settings['highlightMode']=='straight'&&stroke.points.length>1){stroke.points=[stroke.points.first,stroke.points.last];}
-      if((stroke.tool==InkTool.highlighter||stroke.tool==InkTool.underline)&&c.settings['highlightMode']=='text'&&_text!=null){
-        final hits=await _text!;if(!mounted)return;
+      if((stroke.tool==InkTool.highlighter||stroke.tool==InkTool.underline)&&c.settings['highlightMode']=='text'&&widget.pdf!=null){
+        final hits=await (_text??=widget.pdf!.text(page).catchError((Object _)=><TextHit>[]));if(!mounted)return;
         if(stroke.points.isNotEmpty){final bounds=stroke.bounds.inflate(5);final lines=hits.where((h)=>h.rect.overlaps(bounds)).toList();
           if(lines.isNotEmpty){c.checkpoint(widget.documentId);for(final hit in lines){final y=stroke.tool==InkTool.underline?hit.rect.bottom:hit.rect.center.dy;
             page.strokes.add(InkStroke(tool:stroke.tool,color:stroke.color,width:stroke.tool==InkTool.underline?stroke.width:hit.rect.height,
@@ -182,8 +182,8 @@ class _PageSurfaceState extends State<PageSurface> {
     if(c.locked||c.laser)return;
     final object=page.objects.reversed.where((o)=>o.kind!='mask'&&o.rect.contains(at)).firstOrNull;
     if(object!=null){selected.clear();selected.add(object.id);live.value++;_selectionMenu();return;}
-    if(_text==null)return;
-    final hits=await _text!;if(!mounted)return;
+    if(widget.pdf==null)return;
+    final hits=await (_text??=widget.pdf!.text(page).catchError((Object _)=><TextHit>[]));if(!mounted)return;
     final hit=hits.where((h)=>h.rect.inflate(8).contains(at)).firstOrNull;
     if(hit==null)return;
     final match=RegExp(r'(?:Fig(?:ure)?\.?|그림)\s*(\d+)',caseSensitive:false).firstMatch(hit.text);
@@ -328,7 +328,7 @@ class InkPainter extends CustomPainter {
   static void drawStroke(Canvas canvas,InkStroke stroke) {
     if(stroke.points.isEmpty)return;
     final highlight=stroke.tool==InkTool.highlighter;
-    final pen=Paint()..color=Color(stroke.color).withValues(alpha:highlight?.34:stroke.tool==InkTool.pencil?.68:1)
+    final pen=Paint()..color=Color(stroke.color).withValues(alpha:highlight? .34:stroke.tool==InkTool.pencil? .68:1)
       ..strokeCap=highlight?StrokeCap.square:StrokeCap.round..strokeJoin=StrokeJoin.round..style=PaintingStyle.stroke;
     if(highlight||stroke.tool==InkTool.underline){
       final path=Path()..moveTo(stroke.points.first.x,stroke.points.first.y);for(final p in stroke.points.skip(1))path.lineTo(p.x,p.y);
@@ -352,7 +352,7 @@ class InkPainter extends CustomPainter {
       case 'circle':canvas.drawOval(r,paint);
       case 'triangle':case 'star':case 'polygon':case 'hexagon':
         final count=o.shape=='triangle'?3:o.shape=='star'?10:o.shape=='hexagon'?6:5,path=Path();
-        for(var i=0;i<count;i++){final a=-math.pi/2+i*math.pi*2/count,f=o.shape=='star'&&i.isOdd?.43:1.0;
+        for(var i=0;i<count;i++){final a=-math.pi/2+i*math.pi*2/count,f=o.shape=='star'&&i.isOdd? .43:1.0;
           final p=r.center+Offset(math.cos(a)*o.width/2*f,math.sin(a)*o.height/2*f);if(i==0)path.moveTo(p.dx,p.dy);else path.lineTo(p.dx,p.dy);}path.close();canvas.drawPath(path,paint);
       default:canvas.drawRect(r,paint);
     }
@@ -363,8 +363,8 @@ class LaserPainter extends CustomPainter {
   final List<Offset> points;final double scale;final bool visible;final String style;
   LaserPainter(this.points,this.scale,this.visible,this.style);
   @override void paint(Canvas canvas,Size size){if(points.isEmpty)return;canvas.save();canvas.scale(scale);final end=points.last;
-    if(style=='ring'){canvas.drawCircle(end,20,Paint()..color=Colors.red.withValues(alpha:visible?.7:.1)..style=PaintingStyle.stroke..strokeWidth=3);}
-    else if(style=='dot'){canvas.drawCircle(end,5,Paint()..color=Colors.red.withValues(alpha:visible?.9:.1));}
+    if(style=='ring'){canvas.drawCircle(end,20,Paint()..color=Colors.red.withValues(alpha:visible? .7:.1)..style=PaintingStyle.stroke..strokeWidth=3);}
+    else if(style=='dot'){canvas.drawCircle(end,5,Paint()..color=Colors.red.withValues(alpha:visible? .9:.1));}
     else {for(var i=1;i<points.length;i++)canvas.drawLine(points[i-1],points[i],Paint()..color=Colors.red.withValues(alpha:(visible?1.0:.1)*i/points.length)..strokeWidth=3..strokeCap=StrokeCap.round);}
     canvas.restore();}
   @override bool shouldRepaint(covariant LaserPainter old)=>true;

@@ -13,3 +13,6 @@ android/.gradle/
 coverage/
 .review/
 
+
+**/bin/
+**/obj/

@@ -1,16 +1,15 @@
 import 'dart:async';
 import 'dart:math' as math;
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 import '../../app/theme.dart';
 import '../../models/workspace.dart';
 import '../../services/pdf_service.dart';
+import '../../services/ocr_service.dart';
 import '../../services/transfer_service.dart';
 import '../../services/workspace_controller.dart';
 import '../../widgets/panels.dart';
 import '../document/b_panel.dart';
 import '../document/document_view.dart';
-import '../document/page_surface.dart';
 import '../mindmap/mindmap_view.dart';
 import '../presentation/presentation_view.dart';
 import 'figure_layer.dart';
@@ -111,7 +110,7 @@ class _WorkspaceScreenState extends State<WorkspaceScreen> with WidgetsBindingOb
       c.session['split']=d.data;c.session['splitPair']=[c.activeId!,d.data];c.changed();
     },builder:(context,candidates,rejected){
       if(!hasSplit)return Stack(children:[Positioned.fill(child:pane(c.activeId!)),if(candidates.isNotEmpty)Positioned.fill(child:IgnorePointer(child:DecoratedBox(decoration:BoxDecoration(border:Border.all(color:photoYellow,width:8)))))]);
-      final vertical=c.session['splitVertical']==true,ratio=(c.session['splitRatio'] as num?)?.toDouble()??.5;
+      final vertical=c.session['splitVertical']==true,ratio=(c.session['splitRatio'] as num?)?.toDouble()?? .5;
       // Keep the two visible documents stable when the pen activates either side.
       final pair=List<String>.from(c.session['splitPair']??[c.activeId!,split!]);
       if(!pair.contains(c.activeId)){pair[0]=c.activeId!;c.session['splitPair']=pair;}
@@ -151,7 +150,7 @@ class _WorkspaceScreenState extends State<WorkspaceScreen> with WidgetsBindingOb
     ToolButton(label:'현재 도구 즐겨찾기',icon:Icons.star_outline,onTap:(){c.rememberTool();c.favorite(ToolPreset(c.tool,c.color,c.width));}),
     for(final p in [...c.presets.where((p)=>p.favorite),...c.presets.where((p)=>!p.favorite)])ToolButton(label:'${toolNames[p.tool.index]} ${p.width}',icon:p.favorite?Icons.star:_penIcon(p.tool),
       selected:c.tool==p.tool&&c.color==p.color&&c.width==p.width,onTap:()=>c.usePreset(p),onLongPress:()=>c.favorite(p)),
-  ])))));
+  ]))));
   Widget _addButton(){
     final buttons=<Widget>[
       if(expanded&&!c.inDocuments)...[
@@ -191,6 +190,7 @@ class _WorkspaceScreenState extends State<WorkspaceScreen> with WidgetsBindingOb
     FilledButton(onPressed:(){c.setting('width',value);Navigator.pop(ctx);},child:const Text('적용'))])));}
   void _menu()=>panel<void>(context,'Align Notes',(ctx)=>Column(children:[
     ListTile(leading:const Icon(Icons.file_open_outlined),title:const Text('가져오기'),onTap:(){Navigator.pop(ctx);_import();}),
+    if(c.inDocuments)ListTile(leading:const Icon(Icons.document_scanner_outlined),title:const Text('글자 인식'),onTap:(){Navigator.pop(ctx);_recognizePage();}),
     if(c.inDocuments)ListTile(leading:const Icon(Icons.description_outlined),title:const Text('페이지 설정'),onTap:(){Navigator.pop(ctx);_pageSettings();}),
     ListTile(leading:const Icon(Icons.settings_outlined),title:const Text('설정'),onTap:(){Navigator.pop(ctx);_settings();}),
     ListTile(leading:const Icon(Icons.save_outlined),title:const Text('지금 저장'),onTap:(){c.flush();Navigator.pop(ctx);}),
@@ -260,7 +260,7 @@ class _WorkspaceScreenState extends State<WorkspaceScreen> with WidgetsBindingOb
       final doc=c.data.documents[n.documentId];if(doc==null)continue;
       for(final p in doc.pages){
         if(generation!=searchGeneration)return;
-        final texts=[if(p.bookmark!=null)p.bookmark!,...p.objects.map((o)=>o.text)];
+        final texts=[p.recognizedText,if(p.bookmark!=null)p.bookmark!,...p.objects.map((o)=>o.text)];
         if(widget.pdf!=null&&p.source!=null){try{texts.addAll((await widget.pdf!.text(p)).map((t)=>t.text));}catch(_){}}
         final match=texts.where((t)=>t.toLowerCase().contains(q)).firstOrNull;
         if(match!=null)found.add((node:n,page:p,text:match));if(found.length>=200)break;
@@ -299,6 +299,15 @@ class _WorkspaceScreenState extends State<WorkspaceScreen> with WidgetsBindingOb
         }
       }c.changed();Navigator.pop(ctx);},child:const Text('적용'))
     ])));
+  }
+  void _recognizePage(){
+    if(transfer==null||c.page==null)return;
+    run('글자 인식',()async{
+      final page=c.page!,bytes=await transfer!.renderPage(c.page!,maxWidth:1600),hash=await widget.pdf!.store.putBlob(bytes);
+      final lines=await OcrService().recognize(widget.pdf!.store.blobPath(hash));
+      page.recognizedText=lines.map((l)=>l.text).join('\n');c.changed();
+      if(mounted)ScaffoldMessenger.of(context).showSnackBar(SnackBar(content:Text('${lines.length}줄 인식')));
+    });
   }
   void _applyTextLayout(NotePage p){
     // Existing content is retained. New placeholders only contain empty text.

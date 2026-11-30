@@ -1,7 +1,6 @@
 import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import '../../app/theme.dart';
-import '../../core/ids.dart';
 import '../../models/workspace.dart';
 import '../../services/workspace_controller.dart';
 import '../../widgets/panels.dart';
@@ -156,7 +155,7 @@ class NodePainter extends CustomPainter {
       case NodeShape.donut:canvas.drawCircle(center,size.width*.31,p..style=PaintingStyle.stroke..strokeWidth=size.width*.22);
       default:
         final count=switch(shape){NodeShape.triangle=>3,NodeShape.star=>10,NodeShape.hexagon=>6,_=>5};
-        final path=Path();for(var i=0;i<count;i++){final radius=size.width*(shape==NodeShape.star&&i.isOdd?.22:.44),a=-math.pi/2+i*math.pi*2/count;
+        final path=Path();for(var i=0;i<count;i++){final radius=size.width*(shape==NodeShape.star&&i.isOdd? .22:.44),a=-math.pi/2+i*math.pi*2/count;
           final point=center+Offset(math.cos(a)*radius,math.sin(a)*radius);if(i==0)path.moveTo(point.dx,point.dy);else path.lineTo(point.dx,point.dy);}path.close();canvas.drawPath(path,p);
     }
   }
@@ -174,7 +173,7 @@ class ConnectionPainter extends CustomPainter {
         final bounds=Rect.fromCenter(center:obstacle.position,width:obstacle.size+35,height:obstacle.size+65);
         if(bounds.contains(Offset(middle,(a.dy+b.dy)/2)))middle=bounds.right+28;}
       final path=Path()..moveTo(a.dx,a.dy)..cubicTo(middle,a.dy,middle,b.dy,b.dx,b.dy);
-      canvas.drawPath(path,Paint()..color=opticalBlue.withValues(alpha:p.id==selected||n.id==selected?.95:.4)..style=PaintingStyle.stroke..strokeWidth=2);
+      canvas.drawPath(path,Paint()..color=opticalBlue.withValues(alpha:p.id==selected||n.id==selected? .95:.4)..style=PaintingStyle.stroke..strokeWidth=2);
     }
   }
   @override bool shouldRepaint(covariant ConnectionPainter old)=>true;
