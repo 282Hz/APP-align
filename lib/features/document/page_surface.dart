@@ -328,7 +328,7 @@ class InkPainter extends CustomPainter {
       canvas.translate(o.rect.center.dx,o.rect.center.dy);canvas.rotate(o.rotation);canvas.translate(-o.width/2,-o.height/2);
       if(o.kind=='text'){
         final text=TextPainter(text:TextSpan(text:o.text,style:TextStyle(color:Color(o.color),fontSize:o.fontSize,height:1.35,
-          fontFamily:o.fontFamily??controller.settings['fontFamily'] as String?,fontFamilyFallback:const ['Malgun Gothic','Noto Sans CJK KR'])),
+          fontFamily:o.fontFamily??(controller.settings['fontFamily'] as String?)??'sans-serif',fontFamilyFallback:const ['Malgun Gothic','Noto Sans CJK KR'])),
           textDirection:TextDirection.ltr,textAlign:switch(o.align){'center'=>TextAlign.center,'right'=>TextAlign.right,_=>TextAlign.left});
         text.layout(maxWidth:o.width);text.paint(canvas,Offset.zero);
       }else if(o.kind=='shape'){drawShape(canvas,o);}

@@ -181,7 +181,7 @@ class TransferService {
             fontSize: object.fontSize,
             color: Color(object.color),
             height: 1.35,
-            fontFamily: object.fontFamily??controller.settings['fontFamily'],
+            fontFamily: object.fontFamily??controller.settings['fontFamily']??'sans-serif',
             fontFamilyFallback: const ['Malgun Gothic', 'Noto Sans CJK KR'],
           ),
         ),
