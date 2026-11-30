@@ -134,17 +134,21 @@ class _PageSurfaceState extends State<PageSurface> with TickerProviderStateMixin
     if(e.pointer!=pointer)return;
     pointer=null;
     if(draft!=null){
-      final stroke=draft!;
+      final stroke=draft!,target=page;
       stroke.points=InkEngine.finish(points,smooth:c.settings['smooth']!=false,dehook:c.settings['dehook']!=false);
+      // Release this gesture before OCR/text lookup yields. Its completion must
+      // not clear a new pen gesture that started while recognition was pending.
+      _reset();
       if((stroke.tool==InkTool.highlighter||stroke.tool==InkTool.underline)&&c.settings['highlightMode']=='straight'&&stroke.points.length>1){stroke.points=[stroke.points.first,stroke.points.last];}
       if((stroke.tool==InkTool.highlighter||stroke.tool==InkTool.underline)&&c.settings['highlightMode']=='text'&&widget.pdf!=null){
-        final hits=await (_text??=widget.pdf!.text(page).catchError((Object _)=><TextHit>[]));if(!mounted)return;
+        final hits=await (_text??=widget.pdf!.text(target).catchError((Object _)=><TextHit>[]));
+        if(!mounted||c.locked||!identical(c.data.documents[widget.documentId]?.pages.where((p)=>p.id==widget.pageId).firstOrNull,target))return;
         if(stroke.points.isNotEmpty){final bounds=stroke.bounds.inflate(5);final lines=hits.where((h)=>h.rect.overlaps(bounds)).toList();
           if(lines.isNotEmpty){c.checkpoint(widget.documentId);for(final hit in lines){final fill=c.settings['highlightFill']??'full';final y=stroke.tool==InkTool.underline?hit.rect.bottom:fill=='bottom'?hit.rect.bottom-hit.rect.height*.18:hit.rect.center.dy;
-            page.strokes.add(InkStroke(tool:stroke.tool,color:stroke.color,width:stroke.tool==InkTool.underline?stroke.width:hit.rect.height*(fill=='full'?1.0:fill=='middle'? .5:.35),
+            target.strokes.add(InkStroke(tool:stroke.tool,color:stroke.color,width:stroke.tool==InkTool.underline?stroke.width:hit.rect.height*(fill=='full'?1.0:fill=='middle'? .5:.35),
               points:[InkPoint(hit.rect.left,y,.5,0),InkPoint(hit.rect.right,y,.5,1)]));}
-            _reset();c.rememberTool();c.changed();return;}}}
-      c.checkpoint(widget.documentId);page.strokes.add(stroke);c.rememberTool();
+            c.rememberTool();c.changed();return;}}}
+      c.checkpoint(widget.documentId);target.strokes.add(stroke);c.rememberTool();c.changed();return;
     }else if(erasing){erasing=false;}
     else if((c.tool==InkTool.lasso||c.tool==InkTool.rectangleSelect)&&points.length>2){
       final rect=Rect.fromPoints(points.first.offset,points.last.offset);

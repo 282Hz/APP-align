@@ -1,18 +1,45 @@
+import 'dart:async';
+import 'dart:io';
+
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:align_notes/main.dart';
 import 'package:align_notes/models/workspace.dart';
 import 'package:align_notes/services/workspace_controller.dart';
+import 'package:align_notes/services/local_store.dart';
+import 'package:align_notes/services/pdf_service.dart';
 import 'package:align_notes/features/document/page_surface.dart';
 import 'ui_review_capture.dart';
 
-Future<void> setup(WidgetTester tester,WorkspaceController c)async{
+class PendingTextPdf extends PdfService {
+  final recognized=Completer<List<TextHit>>();
+  PendingTextPdf():super(LocalStore(Directory.systemTemp));
+  @override Future<List<TextHit>> text(NotePage p)=>recognized.future;
+}
+
+Future<void> setup(WidgetTester tester,WorkspaceController c,{PdfService? pdf})async{
   tester.view.physicalSize=const Size(1280,800);tester.view.devicePixelRatio=1;
   addTearDown(tester.view.resetPhysicalSize);addTearDown(tester.view.resetDevicePixelRatio);addTearDown(c.dispose);
-  await tester.pumpWidget(RepaintBoundary(child:AlignApp(controller:c)));await tester.pumpAndSettle();
+  await tester.pumpWidget(RepaintBoundary(child:AlignApp(controller:c,pdf:pdf)));await tester.pumpAndSettle();
 }
 void main(){
+  testWidgets('text recognition completion preserves the next active pen gesture',(tester)async{
+    final c=WorkspaceController(WorkspaceData());c.addDocument('Recognition');c.state('bVisible',false);
+    final pdf=PendingTextPdf();
+    c.setTool(InkTool.highlighter);c.setting('highlightMode','text');
+    await setup(tester,c,pdf:pdf);
+    final at=tester.getRect(find.byType(PageSurface).first).topLeft+const Offset(180,220);
+    final first=await tester.startGesture(at,kind:PointerDeviceKind.stylus);
+    await first.moveBy(const Offset(40,0));await first.up();
+    c.setTool(InkTool.pen);
+    final second=await tester.startGesture(at+const Offset(0,60),kind:PointerDeviceKind.stylus);
+    await second.moveBy(const Offset(20,5));
+    pdf.recognized.complete([]);await tester.pump();
+    await second.moveBy(const Offset(20,5));await second.up();await tester.pumpAndSettle();
+    expect(c.page!.strokes.map((s)=>s.tool),[InkTool.highlighter,InkTool.pen]);
+    expect(tester.takeException(),isNull);
+  });
   testWidgets('a cancelled palm pointer does not discard a pen stroke',(tester)async{
     final c=WorkspaceController(WorkspaceData());c.addDocument('Palm rejection');c.state('bVisible',false);
     await setup(tester,c);

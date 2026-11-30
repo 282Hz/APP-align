@@ -105,6 +105,26 @@ void main() {
     await captureReview(tester, 'phone-menu');
     expect(tester.takeException(), isNull);
   });
+  testWidgets('dark left-handed document survives phone rotation', (tester) async {
+    final c=fixture(documents:true,left:true,dark:true);
+    addTearDown(c.dispose);
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    await mount(tester,c,const Size(412,915));
+    await captureReview(tester,'phone-dark-left');
+    final id=c.activeId;
+    tester.view.physicalSize=const Size(915,412);
+    await tester.pumpAndSettle();
+    await captureReview(tester,'phone-dark-left-landscape');
+    expect(c.activeId,id);
+    expect(c.leftHand,isTrue);
+    final count=c.active!.pages.length;
+    c.addPage();await tester.pumpAndSettle();
+    expect(c.active!.pages,hasLength(count+1));
+    c.undo();await tester.pumpAndSettle();
+    expect(c.active!.pages,hasLength(count));
+    expect(tester.takeException(),isNull);
+  });
   testWidgets('folder creation and navigation are connected', (tester) async {
     final c = WorkspaceController(WorkspaceData());
     addTearDown(c.dispose);
