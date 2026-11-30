@@ -1,0 +1,90 @@
+name: Windows UI review
+
+on:
+  pull_request:
+    branches: [main]
+    types: [opened, synchronize, reopened, ready_for_review]
+    paths:
+      - 'lib/**'
+      - 'assets/**'
+      - 'brand/**'
+      - 'test/**'
+      - 'pubspec.*'
+      - 'Home Workout/lib/**'
+      - 'Home Workout/assets/**'
+      - 'Home Workout/test/**'
+      - 'Home Workout/pubspec.*'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ui-review-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  verify-ui:
+    if: >-
+      github.event.repository.private &&
+      github.repository_owner == '282Hz' &&
+      startsWith(github.event.repository.name, 'APP-') &&
+      github.actor == github.repository_owner &&
+      (github.event_name == 'workflow_dispatch' ||
+       (!github.event.pull_request.draft &&
+        github.event.pull_request.user.login == github.repository_owner &&
+        github.event.pull_request.head.repo.full_name == github.repository))
+    runs-on: [self-hosted, Windows, X64, app-local]
+    timeout-minutes: 20
+    defaults:
+      run:
+        shell: powershell -NoLogo -NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -File "{0}"
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - name: Test UI and capture rendered screens
+        working-directory: '.'
+        env:
+          GIT_CONFIG_COUNT: '1'
+          GIT_CONFIG_KEY_0: safe.directory
+          GIT_CONFIG_VALUE_0: C:/develop/flutter
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if (!(Test-Path 'pubspec.yaml')) {
+            Write-Host 'No app UI review fixture has been registered yet.'
+            exit 0
+          }
+          if (!(Test-Path 'test/ui_review_capture.dart')) { throw 'Register a UI capture fixture first.' }
+          $flutter = 'C:\develop\flutter\bin\flutter.bat'
+          $env:UI_REVIEW_DIR = Join-Path $env:RUNNER_TEMP "ui-review-$env:GITHUB_RUN_ID-$env:GITHUB_RUN_ATTEMPT"
+          New-Item -ItemType Directory -Force -Path $env:UI_REVIEW_DIR | Out-Null
+          "UI_REVIEW_DIR=$env:UI_REVIEW_DIR" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+          & $flutter pub get
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $tests = @('test')
+          if ($env:GITHUB_EVENT_NAME -eq 'pull_request') {
+            $changed = @(& git diff --name-only --relative HEAD^1 HEAD -- test)
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            $tests += $changed | Where-Object { $_ -like '*_test.dart' -and (Test-Path -LiteralPath $_ -PathType Leaf) }
+          }
+          $tests = @($tests | Select-Object -Unique)
+          & $flutter test --no-pub @tests
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Record review images in the job log
+        if: ${{ always() && env.UI_REVIEW_DIR != '' }}
+        run: |
+          $files = @(Get-ChildItem -LiteralPath $env:UI_REVIEW_DIR -File -Filter '*.png' | Sort-Object Name)
+          if ($files.Count -eq 0) { throw 'No UI review images were rendered.' }
+          Write-Output '::group::Rendered screens (PNG data for the reviewer)'
+          foreach ($file in $files) {
+            $sha = (Get-FileHash -LiteralPath $file.FullName -Algorithm SHA256).Hash
+            $encoded = [Convert]::ToBase64String([IO.File]::ReadAllBytes($file.FullName))
+            Write-Output ('UI_REVIEW_IMAGE {0} {1} {2}' -f $file.Name, $encoded.Length, $sha)
+            for ($offset = 0; $offset -lt $encoded.Length; $offset += 2048) {
+              $chunk = $encoded.Substring($offset, [Math]::Min(2048, $encoded.Length - $offset))
+              Write-Output ('UI_REVIEW_PNG {0} {1} {2}' -f $file.Name, $offset, $chunk)
+            }
+          }
+          Write-Output '::endgroup::'

@@ -1,0 +1,8 @@
+{
+  "builds": [],
+  "installable": [],
+  "diagnostics": [],
+  "build_workflows": [
+    ".github/workflows/local-android-apk.yml"
+  ]
+}
