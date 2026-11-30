@@ -53,7 +53,7 @@ if (alignKeyFile.exists()) alignKeyProperties.load(FileInputStream(alignKeyFile)
         final pluginEnd=text.indexOf('\nandroid {');
         final imports='import java.util.Properties\nimport java.io.FileInputStream\n';
         final declarations=prefix.substring(imports.length);
-        text='${imports}${text.substring(0,pluginEnd)}\n$declarations${text.substring(pluginEnd)}';
+        text='$imports${text.substring(0,pluginEnd)}\n$declarations${text.substring(pluginEnd)}';
         await gradle.writeAsString(text);
       }
     }

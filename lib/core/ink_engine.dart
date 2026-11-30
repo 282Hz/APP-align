@@ -79,7 +79,8 @@ class InkEngine {
         if (segment.isNotEmpty)
           output.add(
             InkStroke(
-              tool: stroke.tool,
+              groupId: stroke.groupId,
+                tool: stroke.tool,
               color: stroke.color,
               width: stroke.width,
               points: segment,
@@ -131,6 +132,16 @@ class InkEngine {
       page.height,
       ...others.expand((r) => [r.top, r.center.dy, r.bottom]),
     ];
+    final horizontal=List<Rect>.of(others)..sort((a,b)=>a.left.compareTo(b.left));
+    final vertical=List<Rect>.of(others)..sort((a,b)=>a.top.compareTo(b.top));
+    for(var i=1;i<horizontal.length;i++){
+      final gap=horizontal[i].left-horizontal[i-1].right;
+      if(gap>=0){xs.add(horizontal[i].right+gap);xs.add(horizontal[i-1].left-gap);}
+    }
+    for(var i=1;i<vertical.length;i++){
+      final gap=vertical[i].top-vertical[i-1].bottom;
+      if(gap>=0){ys.add(vertical[i].bottom+gap);ys.add(vertical[i-1].top-gap);}
+    }
     double bestX = threshold, bestY = threshold;
     for (final x in xs) {
       for (final m in [moving.left, moving.center.dx, moving.right]) {

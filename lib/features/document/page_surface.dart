@@ -99,7 +99,7 @@ class _PageSurfaceState extends State<PageSurface> with SingleTickerProviderStat
       final stroke=page.strokes.reversed.where((s)=>s.bounds.inflate(5).contains(start!)).firstOrNull;
       if(hit!=null){if(!selected.contains(hit.id)){selected.clear();selected.add(hit.id);
         if(hit.groupId!=null)selected.addAll(page.objects.where((o)=>o.groupId==hit.groupId).map((o)=>o.id));}c.checkpoint(widget.documentId);}
-      else if(stroke!=null){if(!selected.contains(stroke.id)){selected.clear();selected.add(stroke.id);}c.checkpoint(widget.documentId);}
+      else if(stroke!=null){if(!selected.contains(stroke.id)){selected.clear();selected.add(stroke.id);if(stroke.groupId!=null){selected.addAll(page.strokes.where((s)=>s.groupId==stroke.groupId).map((s)=>s.id));selected.addAll(page.objects.where((o)=>o.groupId==stroke.groupId).map((o)=>o.id));}}c.checkpoint(widget.documentId);}
       else{selected.clear();points=[_point(e)];}
       live.value++;
     }else{points=[_point(e)];live.value++;}
@@ -218,8 +218,8 @@ class _PageSurfaceState extends State<PageSurface> with SingleTickerProviderStat
           for(final o in originals){final clone=PageObject.fromJson(o.toJson())..id=newId()..x+=16..y+=16;page.objects.add(clone);}
           for(final s in page.strokes.where((s)=>selected.contains(s.id)).toList()){final clone=InkStroke.fromJson(s.toJson())..id=newId();clone.points=clone.points.map((p)=>InkPoint(p.x+16,p.y+16,p.p,p.t,p.tilt)).toList();page.strokes.add(clone);}
           c.changed();Navigator.pop(ctx);}),
-        ToolButton(label:'그룹',icon:Icons.group_work_outlined,onTap:(){c.checkpoint(widget.documentId);final id=newId();for(final o in page.objects.where((o)=>selected.contains(o.id)))o.groupId=id;c.changed();Navigator.pop(ctx);}),
-        ToolButton(label:'그룹 해제',icon:Icons.workspaces_outline,onTap:(){c.checkpoint(widget.documentId);for(final o in page.objects.where((o)=>selected.contains(o.id)))o.groupId=null;c.changed();Navigator.pop(ctx);}),
+        ToolButton(label:'그룹',icon:Icons.group_work_outlined,onTap:(){c.checkpoint(widget.documentId);final id=newId();for(final o in page.objects.where((o)=>selected.contains(o.id)))o.groupId=id;for(final s in page.strokes.where((s)=>selected.contains(s.id)))s.groupId=id;c.changed();Navigator.pop(ctx);}),
+        ToolButton(label:'그룹 해제',icon:Icons.workspaces_outline,onTap:(){c.checkpoint(widget.documentId);for(final o in page.objects.where((o)=>selected.contains(o.id)))o.groupId=null;for(final s in page.strokes.where((s)=>selected.contains(s.id)))s.groupId=null;c.changed();Navigator.pop(ctx);}),
         ToolButton(label:'크기 · 회전',icon:Icons.transform,onTap:(){Navigator.pop(ctx);_transformSelection();}),
         ToolButton(label:'삭제',icon:Icons.delete_outline,onTap:(){c.checkpoint(widget.documentId);page.objects.removeWhere((o)=>selected.contains(o.id));page.strokes.removeWhere((s)=>selected.contains(s.id));page.effects.removeWhere((e)=>selected.contains(e.objectId));selected.clear();c.changed();Navigator.pop(ctx);}),
         ToolButton(label:'선택 해제',icon:Icons.deselect,onTap:(){selected.clear();live.value++;Navigator.pop(ctx);}),

@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:ui' show AppExitResponse;
 import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import '../../app/theme.dart';
@@ -32,6 +33,7 @@ class _WorkspaceScreenState extends State<WorkspaceScreen> with WidgetsBindingOb
   @override void initState(){super.initState();WidgetsBinding.instance.addObserver(this);c.session['laser']=false;}
   @override void dispose(){WidgetsBinding.instance.removeObserver(this);searchInput.dispose();writing?.cancel();super.dispose();}
   @override void didChangeAppLifecycleState(AppLifecycleState state){if(state!=AppLifecycleState.resumed)c.flush();}
+  @override Future<AppExitResponse> didRequestAppExit() async {await c.flush();return AppExitResponse.exit;}
   @override void didHaveMemoryPressure(){widget.pdf?.trim();PaintingBinding.instance.imageCache.clear();}
   void onScroll(double delta){if(c.settings['autoHide']==false||isWriting)return;if(delta.abs()<3)return;
     final show=delta<0;if(chrome!=show)setState(()=>chrome=show);}
@@ -51,10 +53,10 @@ class _WorkspaceScreenState extends State<WorkspaceScreen> with WidgetsBindingOb
         final bLevel=c.session['bLevel'] as int? ?? 0;
         final bWidth=bLevel==0?80.0:bLevel==1?math.min(width*.42,280.0):math.min(width*.78,620.0);
         final toolSize=(c.settings['toolSize'] as num?)?.toDouble()??48;
-        final bEnabled=c.bVisible&&!searching&&!presenting;
+        final bEnabled=c.bVisible&&!searching&&!presenting&&!(c.session['documents']==true&&c.active==null);
         return Stack(children:[
           Positioned.fill(child:presenting&&c.active!=null?PresentationView(controller:c,pdf:widget.pdf,onExit:(){c.state('laser',false);setState(()=>presenting=false);}):
-            searching?_searchResults():c.inDocuments?_documents():MindmapView(controller:c)),
+            searching?_searchResults():c.inDocuments?_documents():c.session['documents']==true?_emptyDocumentView():MindmapView(controller:c)),
           if(bEnabled)Positioned(top:12,bottom:110,left:c.leftHand?null:12,right:c.leftHand?12:null,width:bWidth,
             child:BPanel(controller:c,pdf:widget.pdf,onImport:()=>_import(insert:true),onExtract:(pages)=>_extract(pages))),
           if(!c.bVisible&&!presenting&&!searching)Positioned(left:c.leftHand?null:0,right:c.leftHand?0:null,top:20,
@@ -77,15 +79,15 @@ class _WorkspaceScreenState extends State<WorkspaceScreen> with WidgetsBindingOb
     if(!searching)Padding(padding:const EdgeInsets.only(right:4),child:GestureDetector(onLongPress:()=>_handedness(),child:Container(padding:const EdgeInsets.all(3),
       decoration:BoxDecoration(color:Theme.of(context).scaffoldBackgroundColor,borderRadius:BorderRadius.circular(16)),
       child:Row(mainAxisSize:MainAxisSize.min,children:[for(final showDocs in [false,true])InkWell(borderRadius:BorderRadius.circular(12),
-        onTap:(){c.state('documents',showDocs);if(showDocs&&c.active==null)_emptyDocuments();},child:AnimatedContainer(duration:motion,padding:const EdgeInsets.symmetric(horizontal:10,vertical:9),
-          decoration:BoxDecoration(color:c.inDocuments==showDocs?photoYellow:Colors.transparent,borderRadius:BorderRadius.circular(12)),
-          child:Text(showDocs?'문서':'폴더',style:TextStyle(fontSize:12,color:c.inDocuments==showDocs?graphite:null))))])))),
+        onTap:(){c.state('documents',showDocs);},child:AnimatedContainer(duration:motion,padding:const EdgeInsets.symmetric(horizontal:10,vertical:9),
+          decoration:BoxDecoration(color:(c.session['documents']==true)==showDocs?photoYellow:Colors.transparent,borderRadius:BorderRadius.circular(12)),
+          child:Text(showDocs?'문서':'폴더',style:TextStyle(fontSize:12,color:(c.session['documents']==true)==showDocs?graphite:null))))])))),
     Expanded(child:searching?TextField(controller:searchInput,autofocus:true,decoration:const InputDecoration(hintText:'검색',isDense:true),onChanged:_search):_breadcrumb()),
     IconButton(tooltip:searching?'검색 종료':'검색',onPressed:(){setState(()=>searching=!searching);if(!searching){searchGeneration++;query='';searchInput.clear();}},icon:Icon(searching?Icons.close:Icons.search)),
     IconButton(tooltip:'공유',onPressed:_export,icon:const Icon(Icons.ios_share)),
   ])));
   Widget _breadcrumb(){
-    final folders=<WorkspaceNode>[];var id=c.folderId;final seen=<String>{};while(id!=null&&seen.add(id)){final n=c.node(id);if(n==null)break;folders.insert(0,n);id=n.parentId;}
+    final folders=<WorkspaceNode>[];var id=c.inDocuments?c.data.nodes.where((n)=>n.documentId==c.activeId).firstOrNull?.parentId:c.folderId;final seen=<String>{};while(id!=null&&seen.add(id)){final n=c.node(id);if(n==null)break;folders.insert(0,n);id=n.parentId;}
     return SingleChildScrollView(scrollDirection:Axis.horizontal,reverse:true,child:Row(children:[
       InkWell(onTap:()=>c.focusFolder(null),child:const Padding(padding:EdgeInsets.symmetric(vertical:14,horizontal:4),child:Text('전체',style:TextStyle(fontSize:12)))),
       for(final folder in folders)...[const Icon(Icons.chevron_right,size:14),InkWell(onTap:()=>c.focusFolder(folder.id),child:Text(folder.name,style:const TextStyle(fontSize:12)))],
@@ -159,14 +161,15 @@ class _WorkspaceScreenState extends State<WorkspaceScreen> with WidgetsBindingOb
         Padding(padding:const EdgeInsets.symmetric(horizontal:5),child:_circle('폴더',Icons.create_new_folder_outlined,(){setState(()=>expanded=false);folderEditor(context,c);})),
       ],
       Padding(padding:const EdgeInsets.only(left:5),child:_circle('추가',expanded&&!c.inDocuments?Icons.close:Icons.add,(){
-        if(c.inDocuments){c.addPage();}else{setState(()=>expanded=!expanded);}})),
+        if(c.inDocuments){c.addPage();}else if(c.session['documents']==true){_newDocument();}else{setState(()=>expanded=!expanded);}})),
     ];
     return TapRegion(onTapOutside:(_){if(expanded)setState(()=>expanded=false);},child:AnimatedSize(duration:motion,curve:Curves.easeOutCubic,
       child:Row(mainAxisSize:MainAxisSize.min,children:c.leftHand?buttons.reversed.toList():buttons)));
   }
   Widget _circle(String label,IconData icon,VoidCallback tap)=>Semantics(label:label,button:true,child:Material(color:photoYellow,shape:const CircleBorder(),child:InkWell(customBorder:const CircleBorder(),onTap:tap,child:SizedBox(width:64,height:64,child:Icon(icon,color:graphite,size:26)))));
-  void _emptyDocuments()=>panel<void>(context,'문서',(ctx)=>Row(mainAxisAlignment:MainAxisAlignment.spaceEvenly,children:[TextButton(onPressed:(){Navigator.pop(ctx);c.state('documents',false);},child:const Text('폴더')),
-    FilledButton(onPressed:(){Navigator.pop(ctx);_newDocument();},child:const Text('새 노트'))]));
+  Widget _emptyDocumentView()=>Center(child:Row(mainAxisSize:MainAxisSize.min,children:[
+    TextButton(onPressed:()=>c.state('documents',false),child:const Text('폴더')),
+    const SizedBox(width:12),FilledButton(onPressed:_newDocument,child:const Text('새 노트'))]));
   Future<void> _newDocument() async {
     final input=TextEditingController();var paper=c.settings['defaultPaper'] as String? ?? 'A4',landscape=false;
     await panel<void>(context,'파일 만들기',(ctx)=>StatefulBuilder(builder:(context,set)=>Column(children:[

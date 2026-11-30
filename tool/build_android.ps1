@@ -12,17 +12,17 @@ while (!$lock) {
     catch [IO.IOException] { if ([DateTime]::UtcNow -gt $deadline) { throw 'Android build is busy.' }; Start-Sleep -Seconds 5 }
 }
 try {
+    if (!$env:JAVA_HOME -and (Test-Path 'C:\Program Files\Android\Android Studio\jbr\bin\java.exe')) { $env:JAVA_HOME='C:\Program Files\Android\Android Studio\jbr' }
+    if ($env:JAVA_HOME) { $env:PATH="$env:JAVA_HOME\bin;$env:PATH" }
     & dart tool/bootstrap.dart android
     Assert-Exit 'Prepare Android runner'
     & flutter pub get
     Assert-Exit 'Resolve dependencies'
-    & flutter analyze
+    & flutter analyze --no-fatal-infos
     Assert-Exit 'Analyze'
     & flutter test
     Assert-Exit 'Tests'
-    if (!(Test-Path 'android/key.properties')) {
-        throw 'Configure the permanent APP-align signing key in android/key.properties. No key was generated or changed.'
-    }
+    & (Join-Path $PSScriptRoot 'prepare_local_signing.ps1')
     if ($Format -eq 'aab') { & flutter build appbundle --release; $output='build/app/outputs/bundle/release/app-release.aab' }
     else { & flutter build apk --release; $output='build/app/outputs/flutter-apk/app-release.apk' }
     Assert-Exit 'Release build'

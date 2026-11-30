@@ -126,12 +126,14 @@ class InkPoint {
 /// Delta encoding is in hundredths of a PDF point; time is milliseconds.
 class InkStroke {
   String id;
+  String? groupId;
   InkTool tool;
   int color;
   double width;
   List<InkPoint> points;
   InkStroke({
     String? id,
+    this.groupId,
     required this.tool,
     required this.color,
     required this.width,
@@ -163,6 +165,7 @@ class InkStroke {
     }
     return {
       'id': id,
+      'group': groupId,
       'tool': tool.name,
       'color': color,
       'width': width,
@@ -189,6 +192,7 @@ class InkStroke {
     }
     return InkStroke(
       id: j['id'],
+      groupId: j['group'],
       tool: InkTool.values.byName(j['tool']),
       color: j['color'],
       width: number(j['width'], 2),
@@ -414,6 +418,7 @@ class NotePage {
       final groups = <String, String>{};
       for (final s in page.strokes) {
         s.id = newId();
+        if(s.groupId!=null)s.groupId=groups.putIfAbsent(s.groupId!,newId);
       }
       for (final o in page.objects) {
         final old = o.id;

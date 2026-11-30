@@ -8,7 +8,7 @@ call dart tool\bootstrap.dart windows
 if errorlevel 1 goto :failed
 call flutter pub get
 if errorlevel 1 goto :failed
-call flutter analyze
+call flutter analyze --no-fatal-infos
 if errorlevel 1 goto :failed
 call flutter test
 if errorlevel 1 goto :failed

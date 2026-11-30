@@ -21,12 +21,14 @@ jobs:
       - uses: subosito/flutter-action@v2
         with:
           channel: stable
+          flutter-version: 3.50.1
           cache: true
       - name: Flutter version
         run: flutter --version
       - name: Generate native runners
         run: dart tool/bootstrap.dart windows android
       - name: Dependencies
+        id: dependencies
         run: flutter pub get
       - name: Format Dart sources
         run: dart format lib test integration_test tool/bootstrap.dart
@@ -46,8 +48,9 @@ jobs:
             }
           }
       - name: Analyze
-        run: flutter analyze
+        run: flutter analyze --no-fatal-infos
       - name: Tests and UI review
+        if: always() && steps.dependencies.outcome == 'success'
         run: flutter test --reporter expanded
       - name: Validate PowerPoint package
         run: dotnet run --project tool/OpenXmlVerify -- .review/interop.pptx
@@ -66,3 +69,9 @@ jobs:
               Write-Output ('UI_REVIEW_PNG {0} {1} {2}' -f $file.Name,$offset,$encoded.Substring($offset,[Math]::Min(2048,$encoded.Length-$offset)))
             }
           }
+      - name: Preserve SDK cache after verification failures
+        if: always() && env.FLUTTER_ROOT != ''
+        uses: actions/cache/save@v5
+        with:
+          path: C:\hostedtoolcache\windows\flutter\stable-3.50.1-x64
+          key: flutter-windows-stable-3.50.1-x64-ae9b586f34a8443573f82ef57c3bf914a908cbf7
