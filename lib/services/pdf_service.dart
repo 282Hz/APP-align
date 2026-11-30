@@ -32,7 +32,7 @@ class PdfService {
   final Map<String,Future<Uint8List?>> _pending={};
   int _bytes=0;
   final _leases=<String,int>{};
-  final _recent=LinkedHashMap<String,bool>();
+  final _recent=<String,bool>{};
   static const maxCacheBytes=40*1024*1024;
   PdfService(this.store);
   Future<rx.PdfDocument> source(String hash) => _documents.putIfAbsent(hash,() async {

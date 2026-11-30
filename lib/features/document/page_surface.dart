@@ -23,7 +23,7 @@ class PageSurface extends StatefulWidget {
     this.thumbnail=false,this.presenting=false,this.effectStep=999,this.onWriting});
   @override State<PageSurface> createState()=>_PageSurfaceState();
 }
-class _PageSurfaceState extends State<PageSurface> with SingleTickerProviderStateMixin {
+class _PageSurfaceState extends State<PageSurface> with TickerProviderStateMixin {
   WorkspaceController get c=>widget.controller;
   NotePage get page=>c.data.documents[widget.documentId]!.pages.firstWhere((p)=>p.id==widget.pageId);
   final live=ValueNotifier<int>(0);

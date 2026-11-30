@@ -54,8 +54,8 @@ jobs:
         run: flutter test --reporter expanded
       - name: Validate PowerPoint package
         run: dotnet run --project tool/OpenXmlVerify -- .review/interop.pptx
-      - name: Windows native build
-        run: flutter build windows --release
+      # Windows is the existing UI-test host. Native Windows app implementation
+      # and release builds resume only after Android stabilization.
       - name: Record UI review
         if: always()
         shell: pwsh
