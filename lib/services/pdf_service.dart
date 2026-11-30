@@ -1,6 +1,9 @@
 import 'dart:async';
 import 'dart:collection';
 import 'dart:io';
+import 'dart:ffi';
+import 'package:ffi/ffi.dart';
+import 'package:pdfium_dart/pdfium_dart.dart' as native;
 import 'dart:isolate';
 import 'dart:math' as math;
 import 'dart:typed_data';
@@ -67,10 +70,11 @@ class PdfService {
     final doc=await source(p.source!);final page=doc.pages[p.sourcePage];
     final text=await page.loadStructuredText();if(text==null)return [];
     return [for(final f in text.fragments)TextHit(f.text,
-      Rect.fromLTRB(f.bounds.left,page.height-f.bounds.top,f.bounds.right,page.height-f.bounds.bottom))];
+      Rect.fromLTRB(f.bounds.left*p.sourceScale+p.sourceX,(page.height-f.bounds.top)*p.sourceScale+p.sourceY,f.bounds.right*p.sourceScale+p.sourceX,(page.height-f.bounds.bottom)*p.sourceScale+p.sourceY))];
   }
   Future<String?> extractFigure(NotePage p,Rect rect) async {
-    final bytes=await render(p,width:math.min(2400,p.width*3),crop:rect);
+    final sourceRect=Rect.fromLTWH((rect.left-p.sourceX)/p.sourceScale,(rect.top-p.sourceY)/p.sourceScale,rect.width/p.sourceScale,rect.height/p.sourceScale);
+    final bytes=await render(p,width:math.min(2400,p.sourceWidth*3),crop:sourceRect);
     return bytes==null?null:store.putBlob(bytes);
   }
   Future<Uint8List> assemble(List<NotePage> pages,Future<Uint8List> Function(NotePage) blank) async {
@@ -82,9 +86,38 @@ class PdfService {
         rx.PdfPage page;
         if(p.source!=null){page=(await source(p.source!)).pages[p.sourcePage];}
         else {final d=await rx.PdfDocument.openData(await blank(p));temporary.add(d);page=d.pages.first;}
-        ordered.add(page.rotatedBy(rx.PdfPageRotation.values[p.quarterTurns%4]));
+        ordered.add(page);
       }
       output.pages=ordered;
+      await output.assemble();
+      await output.useNativeDocumentHandle((handle){
+        final api=native.getPdfium();
+        final document=native.FPDF_DOCUMENT.fromAddress(handle);
+        for(var i=0;i<pages.length;i++){
+          final p=pages[i],page=api.FPDF_LoadPage(document,i);
+          if(page==nullptr)throw StateError('PDF 페이지 열기 실패');
+          final matrix=calloc<native.FS_MATRIX>();
+          try {
+            final rotation=api.FPDFPage_GetRotation(page);
+            final rawWidth=rotation.isOdd?api.FPDF_GetPageHeightF(page):api.FPDF_GetPageWidthF(page),rawHeight=rotation.isOdd?api.FPDF_GetPageWidthF(page):api.FPDF_GetPageHeightF(page);
+            double a=1,b=0,cc=0,d=1,e=0,f=0;
+            if(rotation==1){a=0;b=-1;cc=1;d=0;f=rawWidth;}
+            if(rotation==2){a=-1;b=0;cc=0;d=-1;e=rawWidth;f=rawHeight;}
+            if(rotation==3){a=0;b=1;cc=-1;d=0;e=rawHeight;}
+            final s=p.source==null?1.0:p.sourceScale,tx=p.source==null?0.0:p.sourceX;
+            final ty=p.source==null?0.0:p.height-p.sourceY-p.sourceHeight*s;
+            matrix.ref..a=a*s..b=b*s..c=cc*s..d=d*s..e=e*s+tx..f=f*s+ty;
+            if(rotation!=0||s!=1||tx!=0||ty!=0){
+              if(api.FPDFPage_TransFormWithClip(page,matrix,nullptr)==0)throw StateError('PDF 크기 변환 실패');
+              api.FPDFPage_TransformAnnots(page,a*s,b*s,cc*s,d*s,e*s+tx,f*s+ty);
+            }
+            api.FPDFPage_SetMediaBox(page,0,0,p.width,p.height);
+            api.FPDFPage_SetCropBox(page,0,0,p.width,p.height);
+            api.FPDFPage_SetRotation(page,p.quarterTurns%4);
+          }finally{calloc.free(matrix);api.FPDF_ClosePage(page);}
+        }
+      });
+      await output.reloadPages();
       return await output.encodePdf();
     }finally{await output.dispose();for(final d in temporary){await d.dispose();}}
   }

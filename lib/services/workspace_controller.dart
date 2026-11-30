@@ -88,7 +88,7 @@ class WorkspaceController extends ChangeNotifier {
   void activate(String id){if(activeId!=id){session['active']=id;changed();}}
   void closeDocument(String id) {
     final list=tabs;final index=list.indexOf(id);list.remove(id);session['tabs']=list;
-    if(session['split']==id)session.remove('split');
+    if(session['split']==id||(session['splitPair'] as List? ?? []).contains(id)){session.remove('split');session.remove('splitPair');}
     if(activeId==id)session['active']=list.isEmpty?null:list[index.clamp(0,list.length-1)];
     if(list.isEmpty)session['documents']=false;changed();
   }

@@ -52,7 +52,7 @@ class _PageSurfaceState extends State<PageSurface> {
     return Listener(onPointerDown:_down,onPointerMove:_move,onPointerUp:_up,onPointerCancel:_cancel,
       child:GestureDetector(behavior:HitTestBehavior.opaque,onLongPressStart:widget.thumbnail||widget.presenting?null:(d)=>_longPress(local(d.localPosition)),
         child:RepaintBoundary(child:ColoredBox(color:Color(p.paperColor),child:Stack(clipBehavior:Clip.hardEdge,children:[
-          if(p.source!=null&&_image!=null)Positioned.fill(child:FutureBuilder<dynamic>(future:_image,builder:(context,snapshot){
+          if(p.source!=null&&_image!=null)Positioned(left:p.sourceX*scale,top:p.sourceY*scale,width:p.sourceWidth*p.sourceScale*scale,height:p.sourceHeight*p.sourceScale*scale,child:FutureBuilder<dynamic>(future:_image,builder:(context,snapshot){
             if(snapshot.hasError)return const Center(child:Icon(Icons.broken_image_outlined));
             if(snapshot.data==null)return const Center(child:SizedBox(width:22,height:22,child:CircularProgressIndicator(strokeWidth:2)));
             return Image.memory(snapshot.data,fit:BoxFit.fill,gaplessPlayback:true,filterQuality:FilterQuality.high);

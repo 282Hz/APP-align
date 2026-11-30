@@ -16,8 +16,10 @@ dependencies:
   crypto: ^3.0.7
   image: ^4.5.4
   pdfrx: 3.2.0
-  pdf: ^3.11.3
-  xml: ^6.6.1
+  pdfium_dart: ^0.4.4
+  ffi: ^2.1.4
+  pdf: ^3.13.1
+  xml: ^7.1.0
 dev_dependencies:
   flutter_test:
     sdk: flutter

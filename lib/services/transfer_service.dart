@@ -97,7 +97,7 @@ class TransferService {
     final recorder=ui.PictureRecorder(),canvas=Canvas(recorder);canvas.scale(scale);
     canvas.drawRect(Rect.fromLTWH(0,0,p.width,p.height),Paint()..color=Color(p.paperColor));
     final original=await pdfs.render(p,width:w.toDouble());
-    if(original!=null){final image=await pdfs.decode(original);canvas.drawImageRect(image,Rect.fromLTWH(0,0,image.width.toDouble(),image.height.toDouble()),Rect.fromLTWH(0,0,p.width,p.height),Paint());image.dispose();}
+    if(original!=null){final image=await pdfs.decode(original);canvas.drawImageRect(image,Rect.fromLTWH(0,0,image.width.toDouble(),image.height.toDouble()),Rect.fromLTWH(p.sourceX,p.sourceY,p.sourceWidth*p.sourceScale,p.sourceHeight*p.sourceScale),Paint());image.dispose();}
     PaperPainter(p).paint(canvas,Size(p.width,p.height));
     if(annotations){
       final clean=WorkspaceController(WorkspaceData(settings:controller.settings));
@@ -108,7 +108,7 @@ class TransferService {
       }
     }
     var bytes=await _pictureBytes(recorder,w,h);
-    if(p.quarterTurns%4!=0){bytes=await Isolate.run((){final source=img.decodePng(bytes)!;return Uint8List.fromList(img.encodePng(img.copyRotate(source,angle:(p.quarterTurns%4)*90)));});}
+    if(annotations&&p.quarterTurns%4!=0){bytes=await Isolate.run((){final source=img.decodePng(bytes)!;return Uint8List.fromList(img.encodePng(img.copyRotate(source,angle:(p.quarterTurns%4)*90)));});}
     return bytes;
   }
   Future<Uint8List> _pictureBytes(ui.PictureRecorder recorder,int width,int height) async {

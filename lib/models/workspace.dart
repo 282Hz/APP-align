@@ -114,26 +114,27 @@ class NotePage {
   String id,script;
   String? source,bookmark;
   int sourcePage,quarterTurns,paperColor;
-  double width,height;
+  double width,height,sourceWidth,sourceHeight,sourceScale,sourceX,sourceY;
   BackgroundKind background;
   TextLayout layout;
   List<InkStroke> strokes;
   List<PageObject> objects;
   List<PageEffect> effects;
   NotePage({String? id,this.source,this.sourcePage=0,this.quarterTurns=0,this.width=595.28,
-    this.height=841.89,this.background=BackgroundKind.blank,this.layout=TextLayout.free,
+    this.height=841.89,double? sourceWidth,double? sourceHeight,this.sourceScale=1,this.sourceX=0,this.sourceY=0,this.background=BackgroundKind.blank,this.layout=TextLayout.free,
     this.paperColor=0xffffffff,this.bookmark,this.script='',List<InkStroke>? strokes,
     List<PageObject>? objects,List<PageEffect>? effects}):id=id??newId(),
-    strokes=strokes??[],objects=objects??[],effects=effects??[];
+    sourceWidth=sourceWidth??width,sourceHeight=sourceHeight??height,strokes=strokes??[],objects=objects??[],effects=effects??[];
   double get displayWidth=>quarterTurns.isOdd?height:width;
   double get displayHeight=>quarterTurns.isOdd?width:height;
   Json toJson()=>{'id':id,'source':source,'sourcePage':sourcePage,'rotation':quarterTurns,
-    'width':width,'height':height,'background':background.name,'layout':layout.name,
+    'width':width,'height':height,'sourceWidth':sourceWidth,'sourceHeight':sourceHeight,'sourceScale':sourceScale,'sourceX':sourceX,'sourceY':sourceY,'background':background.name,'layout':layout.name,
     'paperColor':paperColor,'bookmark':bookmark,'script':script,
     'strokes':strokes.map((v)=>v.toJson()).toList(),
     'objects':objects.map((v)=>v.toJson()).toList(),'effects':effects.map((v)=>v.toJson()).toList()};
   factory NotePage.fromJson(Json j)=>NotePage(id:j['id'],source:j['source'],sourcePage:j['sourcePage']??0,
     quarterTurns:j['rotation']??0,width:number(j['width'],595.28),height:number(j['height'],841.89),
+    sourceWidth:number(j['sourceWidth'],number(j['width'],595.28)),sourceHeight:number(j['sourceHeight'],number(j['height'],841.89)),sourceScale:number(j['sourceScale'],1),sourceX:number(j['sourceX']),sourceY:number(j['sourceY']),
     background:BackgroundKind.values.byName(j['background']??'blank'),
     layout:TextLayout.values.byName(j['layout']??'free'),paperColor:j['paperColor']??0xffffffff,
     bookmark:j['bookmark'],script:j['script']??'',

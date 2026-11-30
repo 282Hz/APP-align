@@ -40,10 +40,12 @@ class LocalStore {
   }
   Future<WorkspaceData> load() async {
     final candidates=<({int generation,Json data})>[];
+    bool found=false;
     for(final slot in [0,1]) {
       try {
         final f=File('${root.path}/workspace.$slot.json');
         if(!await f.exists())continue;
+        found=true;
         final envelope=jsonDecode(await f.readAsString()) as Json;
         final payload=envelope['payload'] as String;
         if(sha256.convert(utf8.encode(payload)).toString()!=envelope['sha256'])continue;
@@ -69,12 +71,12 @@ class LocalStore {
         return WorkspaceData.fromJson(j);
       } catch(_) {recovered=true;}
     }
-    if(candidates.isNotEmpty)throw const FormatException('저장 파일을 복구하지 못했습니다. 원본은 보존되어 있습니다.');
+    if(found)throw const FormatException('저장 파일을 복구하지 못했습니다. 원본은 보존되어 있습니다.');
     return WorkspaceData();
   }
   Future<void> save(WorkspaceData data) {
     // Capture synchronously so subsequent edits cannot mutate this transaction.
-    final snapshot=data.toJson();
+    final snapshot=jsonDecode(jsonEncode(data.toJson())) as Json;
     final result=_queue.then((_)async {
       final docs=snapshot['documents'] as Map;
       for(final doc in docs.values) {

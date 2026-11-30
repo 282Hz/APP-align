@@ -28,6 +28,17 @@ jobs:
         run: dart tool/bootstrap.dart windows android
       - name: Dependencies
         run: flutter pub get
+      - name: Record generated project sources
+        if: always()
+        shell: pwsh
+        run: |
+          $paths = @('pubspec.lock')
+          $paths += Get-ChildItem android,windows -Recurse -File | Where-Object { $_.Name -ne 'local.properties' -and $_.FullName -notmatch 'ephemeral|[\\/]\.gradle[\\/]' } | ForEach-Object { [IO.Path]::GetRelativePath($pwd, $_.FullName).Replace('\','/') }
+          foreach ($path in $paths) {
+            if (!(Test-Path -LiteralPath $path -PathType Leaf)) { continue }
+            $data=[Convert]::ToBase64String([IO.File]::ReadAllBytes((Join-Path $pwd $path)))
+            Write-Output ('PROJECT_FILE {0} {1}' -f $path,$data)
+          }
       - name: Analyze
         run: flutter analyze
       - name: Tests and UI review

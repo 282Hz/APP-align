@@ -101,18 +101,20 @@ class _WorkspaceScreenState extends State<WorkspaceScreen> with WidgetsBindingOb
         child:Row(mainAxisSize:MainAxisSize.min,children:[Flexible(child:Text(c.data.documents[id]!.title,maxLines:1,overflow:TextOverflow.ellipsis,style:const TextStyle(fontSize:12))),
           IconButton(tooltip:'탭 닫기',onPressed:()=>c.closeDocument(id),icon:const Icon(Icons.close,size:15))]))))]));
   Widget _documents(){
-    final split=c.session['split'] as String?,hasSplit=split!=null&&c.data.documents.containsKey(split)&&split!=c.activeId;
+    final split=c.session['split'] as String?;
+    final storedPair=List<String>.from(c.session['splitPair']??[]);
+    final hasSplit=storedPair.length==2&&storedPair.every(c.data.documents.containsKey);
     Widget pane(String id)=>DocumentView(key:ValueKey(id),controller:c,pdf:widget.pdf,documentId:id,onScroll:onScroll,onWriting:onWriting);
     return LayoutBuilder(builder:(context,box)=>DragTarget<String>(onWillAcceptWithDetails:(d)=>d.data!=c.activeId,onAcceptWithDetails:(d){
       final local=(context.findRenderObject() as RenderBox?)?.globalToLocal(d.offset)??Offset.zero;
       c.session['splitVertical']=local.dy<box.maxHeight*.22||local.dy>box.maxHeight*.78;
-      c.session['split']=d.data;c.changed();
+      c.session['split']=d.data;c.session['splitPair']=[c.activeId!,d.data];c.changed();
     },builder:(context,candidates,rejected){
       if(!hasSplit)return Stack(children:[Positioned.fill(child:pane(c.activeId!)),if(candidates.isNotEmpty)Positioned.fill(child:IgnorePointer(child:DecoratedBox(decoration:BoxDecoration(border:Border.all(color:photoYellow,width:8)))))]);
       final vertical=c.session['splitVertical']==true,ratio=(c.session['splitRatio'] as num?)?.toDouble()??.5;
       // Keep the two visible documents stable when the pen activates either side.
-      final pair=List<String>.from(c.session['splitPair']??[c.activeId,split]);
-      if(!pair.contains(c.activeId)||!pair.contains(split)){pair..clear()..addAll([c.activeId!,split]);c.session['splitPair']=pair;}
+      final pair=List<String>.from(c.session['splitPair']??[c.activeId!,split!]);
+      if(!pair.contains(c.activeId)){pair[0]=c.activeId!;c.session['splitPair']=pair;}
       final primary=pair[0],secondary=pair[1];
       final divider=GestureDetector(onDoubleTap:(){c.session.remove('split');c.session.remove('splitPair');c.changed();},
         onPanUpdate:(d)=>c.state('splitRatio',(ratio+(vertical?d.delta.dy/box.maxHeight:d.delta.dx/box.maxWidth)).clamp(.2,.8)),
@@ -275,7 +277,7 @@ class _WorkspaceScreenState extends State<WorkspaceScreen> with WidgetsBindingOb
   ]);
   void _pageSettings(){
     if(c.page==null)return;final current=c.page!;var background=current.background,layout=current.layout,all=false,landscape=current.width>current.height,fill=false;
-    var paper='A4';int color=current.paperColor;
+    var paper='유지';int color=current.paperColor;
     panel<void>(context,'페이지 설정',(ctx)=>StatefulBuilder(builder:(context,set)=>Column(children:[
       Row(children:[Expanded(child:DropdownButtonFormField<BackgroundKind>(initialValue:background,decoration:const InputDecoration(labelText:'배경'),items:[for(final b in BackgroundKind.values)DropdownMenuItem(value:b,child:Text(backgroundNames[b.index]))],onChanged:(v)=>set(()=>background=v!))),
         const SizedBox(width:12),IconButton(tooltip:'배경색',icon:Icon(Icons.palette_outlined,color:Color(color)==Colors.white?null:Color(color)),onPressed:()async{final v=await colorPanel(context,c,initial:color);if(v!=null)set(()=>color=v);})]),
@@ -293,7 +295,7 @@ class _WorkspaceScreenState extends State<WorkspaceScreen> with WidgetsBindingOb
           final sx=size.width/p.width,sy=size.height/p.height,s=fill?math.max(sx,sy):math.min(sx,sy),dx=(size.width-p.width*s)/2,dy=(size.height-p.height*s)/2;
           for(final stroke in p.strokes){stroke.width*=s;stroke.points=stroke.points.map((point)=>InkPoint(point.x*s+dx,point.y*s+dy,point.p,point.t,point.tilt)).toList();}
           for(final o in p.objects){o.x=o.x*s+dx;o.y=o.y*s+dy;o.width*=s;o.height*=s;o.fontSize*=s;}
-          p.width=size.width;p.height=size.height;
+          p.sourceScale*=s;p.sourceX=p.sourceX*s+dx;p.sourceY=p.sourceY*s+dy;p.width=size.width;p.height=size.height;
         }
       }c.changed();Navigator.pop(ctx);},child:const Text('적용'))
     ])));

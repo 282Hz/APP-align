@@ -35,6 +35,12 @@ class _DocumentViewState extends State<DocumentView> {
   void _scroll(){
     if(!scroll.hasClients)return;final offset=scroll.offset;
     widget.onScroll?.call(offset-_previous);_previous=offset;
+    final doc=c.data.documents[widget.documentId];
+    if(doc!=null&&c.activeId==widget.documentId){
+      var top=0.0,index=0;
+      for(var i=0;i<doc.pages.length;i++){final h=renderWidth*doc.pages[i].displayHeight/doc.pages[i].displayWidth+24;if(top+h>offset+60){index=i;break;}top+=h;index=i;}
+      if(index!=c.pageIndex(widget.documentId)){_requested=index;c.setPage(index,widget.documentId);}
+    }
     (c.session['scroll']??=<String,dynamic>{})[widget.documentId]=offset;
     saveTimer?.cancel();saveTimer=Timer(const Duration(milliseconds:400),(){if(mounted)c.changed();});
   }
@@ -52,6 +58,7 @@ class _DocumentViewState extends State<DocumentView> {
           if(_pull>105&&!c.locked){c.activate(widget.documentId);c.setPage(doc.pages.length-1);c.addPage();}
           if(_pull!=0)setState(()=>_pull=0);
         },child:NotificationListener<ScrollNotification>(onNotification:(n){
+          if(n is ScrollUpdateNotification&&_touch&&n.metrics.pixels>n.metrics.maxScrollExtent&&!c.locked)setState(()=>_pull=n.metrics.pixels-n.metrics.maxScrollExtent);
           if(n is OverscrollNotification&&_touch&&n.overscroll>0&&n.metrics.extentAfter==0&&!c.locked)setState(()=>_pull+=n.overscroll);
           return false;
         },child:InteractiveViewer(transformationController:transform,panEnabled:c.tool==InkTool.hand,scaleEnabled:true,
@@ -63,7 +70,7 @@ class _DocumentViewState extends State<DocumentView> {
               itemBuilder:(context,i){final p=doc.pages[i];return Align(alignment:Alignment.topCenter,child:Padding(padding:const EdgeInsets.only(bottom:24),
                 child:SizedBox(width:renderWidth,child:AspectRatio(aspectRatio:p.displayWidth/p.displayHeight,
                   child:DecoratedBox(decoration:BoxDecoration(color:Colors.white,boxShadow:[BoxShadow(color:Colors.black.withValues(alpha:.07),blurRadius:12,offset:const Offset(0,4))]),
-                    child:RotatedBox(quarterTurns:p.quarterTurns,child:PageSurface(key:ValueKey(p.id),controller:c,documentId:doc.id,pageId:p.id,pdf:widget.pdf,onWriting:widget.onWriting)))))));})),
+                    child:ColorFiltered(colorFilter:c.settings['night']==true?const ColorFilter.matrix([-1,0,0,0,275,0,-1,0,0,280,0,0,-1,0,285,0,0,0,1,0]):const ColorFilter.mode(Colors.transparent,BlendMode.dst),child:RotatedBox(quarterTurns:p.quarterTurns,child:PageSurface(key:ValueKey(p.id),controller:c,documentId:doc.id,pageId:p.id,pdf:widget.pdf,onWriting:widget.onWriting))))))));})),
             if(_pull>20)Positioned(bottom:100,left:box.maxWidth*.25,width:box.maxWidth*.5,child:Opacity(opacity:(_pull/105).clamp(.2,1),child:Container(height:80,
               decoration:BoxDecoration(border:Border.all(color:_pull>105?const Color(0xffb39a1c):Colors.blueGrey),borderRadius:BorderRadius.circular(6)),
               child:Icon(_pull>105?Icons.add_circle_outline:Icons.add,color:Colors.blueGrey))))
