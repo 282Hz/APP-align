@@ -22,6 +22,23 @@ WorkspaceData fixture() {
   return WorkspaceData(documents:{doc.id:doc},nodes:[WorkspaceNode(name:doc.title,documentId:doc.id)]);
 }
 void main() {
+  test('reimporting an existing asset remains pinned after both manifests stop referencing it',()async {
+    final root=await Directory.systemTemp.createTemp('align-reimport-pin-');
+    try {
+      final store=LocalStore(root),data=fixture(),doc=data.documents.values.single;
+      final bytes=Uint8List.fromList([11,12,13]),hash=await store.putBlob(bytes);
+      doc.metadata['asset']=hash;await store.save(data);
+      expect(await store.putBlob(bytes),hash);
+      doc.metadata.clear();
+      for(var i=0;i<3;i++){doc.pages.single.script='$i';await store.save(data);}
+      await store.compact(minimumAge:Duration.zero);
+      expect(await File(store.blobPath(hash)).exists(),isTrue);
+      final restarted=LocalStore(root);await restarted.load();
+      await restarted.compact(minimumAge:Duration.zero);
+      expect(await File(store.blobPath(hash)).exists(),isFalse);
+    } finally {await root.delete(recursive:true);}
+  });
+
   test('compaction preserves two generations, originals, metadata assets and pending imports',()async {
     final root=await Directory.systemTemp.createTemp('align-compaction-');
     try {

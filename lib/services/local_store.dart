@@ -42,9 +42,13 @@ class LocalStore {
     return '${root.path}/blobs/$hash';
   }
 
-  Future<String> putBlob(Uint8List bytes) async {
+  Future<String> putBlob(Uint8List bytes) => _putBlob(bytes, pin: true);
+
+  Future<String> _putBlob(Uint8List bytes, {required bool pin}) async {
     final hash = sha256.convert(bytes).toString();
-    _pendingBlobs.add(hash);
+    // Asset pins last for this process: the same content may belong to an
+    // import still open in a picker even if another document references it.
+    if (pin) _pendingBlobs.add(hash);
     final f = File(blobPath(hash));
     if (!await f.exists()) {
       await f.parent.create(recursive: true);
@@ -118,7 +122,7 @@ class LocalStore {
         final hashes = <String>[];
         for (final page in doc['pages'] as List) {
           final encoded = await _encodePage(page as Json);
-          hashes.add(await putBlob(encoded));
+          hashes.add(await _putBlob(encoded, pin: false));
         }
         doc['pages'] = hashes;
       }
@@ -195,7 +199,6 @@ class LocalStore {
       return;
     }
     if (manifests == 0) return;
-    _pendingBlobs.removeAll(referenced);
     final directory = Directory('${root.path}/blobs');
     if (!await directory.exists()) return;
     final cutoff = DateTime.now().subtract(minimumAge);
