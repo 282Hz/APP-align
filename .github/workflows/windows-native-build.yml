@@ -1,0 +1,44 @@
+name: Windows native build
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/windows-native-build.yml'
+      - 'windows/**'
+      - 'lib/**'
+      - 'pubspec.*'
+      - 'tool/bootstrap.dart'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: windows-native-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+jobs:
+  native:
+    runs-on: windows-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          flutter-version: 3.50.1
+          cache: true
+      - name: Prepare Windows runner
+        run: dart tool/bootstrap.dart windows
+      - name: Resolve dependencies
+        run: flutter pub get
+      - name: Compile Windows release
+        run: flutter build windows --release --no-pub
+      - name: Verify native distribution
+        shell: pwsh
+        run: |
+          $root='build/windows/x64/runner/Release'
+          $exe=Join-Path $root 'align_notes.exe'
+          if (!(Test-Path -LiteralPath $exe)) { throw 'Windows executable was not produced.' }
+          if (!(Test-Path -LiteralPath (Join-Path $root 'flutter_windows.dll'))) { throw 'Flutter runtime is missing.' }
+          if (!(Test-Path -LiteralPath (Join-Path $root 'data'))) { throw 'Windows app data is missing.' }
+          Write-Output ('WINDOWS_RELEASE_EXE_SHA256 '+(Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash)
+          Get-ChildItem -LiteralPath $root -Recurse -File | Select-Object FullName,Length
