@@ -17,7 +17,7 @@
 | `build_android.bat` | 서명 검증 APK → `C:\develop\APK\APP-align\` |
 | `build_aab.bat` | 서명 검증 AAB → 같은 폴더 |
 
-Windows 앱의 `build_windows.bat`는 후속 구현·검증 단계용입니다. 현재 PR 검증의 Windows 러너는 Flutter 공통 코드와 Android 화면 크기의 UI를 검사하는 호스트이며 Windows 실행 파일을 빌드하지 않습니다.
+`build_windows.bat`는 `build/windows/x64/runner/Release/align_notes.exe`와 동반 런타임을 생성합니다. 별도 `Windows native build` 검증에서 release 빌드와 Flutter·PDFium DLL, 데이터 폴더 생성을 확인했습니다. 실행 파일은 Release 폴더 전체와 함께 보관합니다. Android 우선 기능 안정화와 실제 기기에서의 Windows 조작 검증은 별도입니다.
 
 프로젝트에는 Android·Windows 네이티브 runner가 포함됩니다. 누락된 runner만 `tool/bootstrap.dart`가 설치된 Flutter로 재생성합니다. 앱 소스, 기존 서명, SDK 설정은 덮어쓰지 않습니다. Gradle wrapper의 실행 스크립트·JAR, `local.properties`는 Flutter가 준비하는 로컬 파일입니다.
 
@@ -49,6 +49,7 @@ PC 공통 빌드 시스템에 APP-align 서명 bundle이 이미 있으면 새 �
 - 앱 데이터는 OS의 앱 지원 디렉터리 `AlignNotes`에 저장합니다.
 - `blobs/<SHA-256>`: 변경하지 않는 원본 PDF·이미지·페이지 데이터. 동일 파일과 복제 문서는 원본 blob을 공유합니다.
 - `workspace.0.json`, `workspace.1.json`: 체크섬이 있는 두 세대의 manifest. 모든 페이지를 flush한 후 manifest를 교체합니다. 최신 세대가 손상되면 이전 세대를 검사합니다.
+- 오래된 페이지 blob은 체크섬이 유효한 최근 두 manifest와 원본·객체·Figure 참조를 보존하면서 정리합니다. 가져온 자산은 현재 앱 실행 동안 보호하며, 손상된 복구 이력이 있으면 삭제를 중단합니다.
 - 기본 자동 저장 지연은 280ms입니다. OS 중단·종료 요청 때도 저장을 요청합니다. 저장 오류는 화면에 표시합니다.
 - `.align`: 전체 공간·원본·필기·Figure 참조·설정을 묶는 복원/이동 형식. 다른 공간에 가져오면 기존 데이터에 병합합니다.
 - PDF: PDFium으로 원본 페이지를 조립하고 표준 Ink·Highlight·Underline·FreeText/Stamp 주석과 Outline을 추가합니다. 원본 PDF 전체를 이미지로 바꾸지 않습니다.
@@ -58,7 +59,7 @@ PC 공통 빌드 시스템에 APP-align 서명 bundle이 이미 있으면 새 �
 
 ## 검증
 
-`Flutter verification`은 공개 저장소용 Windows 검증입니다. 의존성 해결, 정적 분석, 단위·위젯·파일 호환 테스트, 실제 렌더링 캡처, Open XML 스키마 검증, Windows 네이티브 빌드를 실행합니다. 상속받은 비공개 전용 `Windows UI review` 작업은 유지합니다.
+`Flutter verification`은 의존성 해결, 정적 분석, 단위·위젯·파일 호환 테스트, 화면 캡처와 Open XML 스키마 검증을 실행합니다. `Windows native build`는 별도로 Windows release를 컴파일합니다. 상속받은 비공개 전용 `Windows UI review` 작업은 유지합니다.
 
 ```sh
 flutter pub get
