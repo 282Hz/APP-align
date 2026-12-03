@@ -69,6 +69,7 @@ void main() {
           bytes = await transfer.exportPdf(doc),
           text = latin1.decode(bytes);
       expect(text, contains('/Subtype /Ink'));
+      expect(text, matches(RegExp(r'/Zotero:Key \([2-9A-NP-Z]{8}\)')));
       expect(text, contains('/Subtype /Highlight'));
       expect(text, contains('/Subtype /Underline'));
       expect(text, contains('/Type /Outlines'));

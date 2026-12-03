@@ -44,7 +44,7 @@ class _DocumentViewState extends State<DocumentView> {
   double _layoutWidth = 0;
   double? _zoomStart;
   _DoubleTouchZoom? _zoomRecognizer;
-  int? _firstFinger;
+  int? _firstFinger, _writingPen;
   Offset? _touchDown, _lastTap;
   Duration? _lastTapAt, _touchDownAt;
   bool _touchMoved = false;
@@ -193,6 +193,7 @@ class _DocumentViewState extends State<DocumentView> {
                     _zoomRecognizer = recognizer;
                     recognizer
                       ..anchorFor = (event) {
+                        if (_writingPen != null) return null;
                         final previous = _lastTapAt;
                         if (previous == null ||
                             event.timeStamp - previous >= kDoubleTapTimeout ||
@@ -219,8 +220,12 @@ class _DocumentViewState extends State<DocumentView> {
                 _touchMoved = true;
               _zoomRecognizer?.consider(event);
             },
-            onPointerCancel: (event) => _finishTap(event, cancelled: true),
+            onPointerCancel: (event) {
+              _releasePen(event);
+              _finishTap(event, cancelled: true);
+            },
             onPointerUp: (event) {
+              _releasePen(event);
               _finishTap(event);
               if (!widget.readOnly && _pull > 105 && !c.locked) {
                 c.activate(widget.documentId);
@@ -249,15 +254,22 @@ class _DocumentViewState extends State<DocumentView> {
               },
               child: InteractiveViewer(
                 transformationController: transform,
-                panEnabled: widget.readOnly || c.tool == InkTool.hand,
-                scaleEnabled: true,
+                panEnabled:
+                    _writingPen == null &&
+                    (widget.readOnly ||
+                        c.tool == InkTool.hand ||
+                        c.settings['palmRejection'] != false &&
+                            transform.value.getMaxScaleOnAxis() > 1),
+                scaleEnabled: _writingPen == null,
                 minScale: 1,
                 maxScale: 5,
                 onInteractionEnd: (_) => _saveZoom(),
                 child: Stack(
                   children: [
                     ScrollConfiguration(
-                      behavior: const _DocumentScrollBehavior(),
+                      behavior: _DocumentScrollBehavior(
+                        penDown: _writingPen != null,
+                      ),
                       child: ListView.builder(
                         controller: scroll,
                         physics: const BouncingScrollPhysics(
@@ -337,7 +349,7 @@ class _DocumentViewState extends State<DocumentView> {
                     if (widget.readOnly)
                       Positioned(
                         bottom: 5,
-                        right: 6,
+                        right: 34,
                         child: IgnorePointer(
                           child: Material(
                             color: Theme.of(context).colorScheme.surface,
@@ -392,7 +404,18 @@ class _DocumentViewState extends State<DocumentView> {
   }
 
   void _pointerDown(PointerDownEvent event) {
+    if (!widget.readOnly &&
+        !c.locked &&
+        c.tool != InkTool.hand &&
+        _writingPen == null &&
+        (event.kind == PointerDeviceKind.stylus ||
+            event.kind == PointerDeviceKind.invertedStylus)) {
+      setState(() => _writingPen = event.pointer);
+      _lastTap = null;
+      _lastTapAt = null;
+    }
     _touch = event.kind == PointerDeviceKind.touch;
+    if (_writingPen != null) return;
     if (!_touch) return;
     if (_firstFinger != null) {
       _touchMoved = true;
@@ -404,6 +427,10 @@ class _DocumentViewState extends State<DocumentView> {
     _touchDown = event.localPosition;
     _touchDownAt = event.timeStamp;
     _touchMoved = false;
+  }
+
+  void _releasePen(PointerEvent event) {
+    if (event.pointer == _writingPen) setState(() => _writingPen = null);
   }
 
   void _finishTap(PointerEvent event, {bool cancelled = false}) {
@@ -444,12 +471,12 @@ class _DocumentViewState extends State<DocumentView> {
 }
 
 class _DocumentScrollBehavior extends MaterialScrollBehavior {
-  const _DocumentScrollBehavior();
+  const _DocumentScrollBehavior({required this.penDown});
+  final bool penDown;
   @override
-  Set<PointerDeviceKind> get dragDevices => {
-    PointerDeviceKind.touch,
-    PointerDeviceKind.trackpad,
-  };
+  Set<PointerDeviceKind> get dragDevices => penDown
+      ? const {}
+      : {PointerDeviceKind.touch, PointerDeviceKind.trackpad};
 }
 
 class _DoubleTouchZoom extends OneSequenceGestureRecognizer {

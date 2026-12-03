@@ -2,6 +2,9 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:math' as math;
 import 'dart:typed_data';
+
+import 'package:crypto/crypto.dart';
+
 import '../models/workspace.dart';
 
 /// Adds standard annotations without rasterizing source PDF pages. Input is
@@ -9,6 +12,7 @@ import '../models/workspace.dart';
 /// This deliberately rejects xref streams/encryption instead of corrupting them.
 class PdfAnnotations {
   final Uint8List original;
+  final _zoteroInkKeys = <String>{};
   late String text;
   final offsets=<int,int>{},generations=<int,int>{},objects=<int,String>{};
   late int root,size,previous;
@@ -95,6 +99,18 @@ class PdfAnnotations {
     if(existing!=null)dictionary=dictionary.replaceRange(existing.start,existing.end,'');
     update(pageId,inject(dictionary,'/Contents [$previous ${ref(content)}]'));
   }
+  String _zoteroInkKey(String strokeId) {
+    // Zotero recognizes standard Ink annotations when they carry this key.
+    // Keep the original Align ID in /NM for other PDF readers.
+    const alphabet = '23456789ABCDEFGHIJKLMNPQRSTUVWXYZ';
+    for (var copy = 0; ; copy++) {
+      final seed = copy == 0 ? strokeId : '$strokeId:$copy';
+      final bytes = sha256.convert(utf8.encode(seed)).bytes;
+      final key = bytes.take(8).map((byte) => alphabet[byte % alphabet.length]).join();
+      if (_zoteroInkKeys.add(key)) return key;
+    }
+  }
+
   int stroke(InkStroke s,double pageHeight) {
     final highlight=s.tool==InkTool.highlighter,underline=s.tool==InkTool.underline;
     final width=s.width;
@@ -110,7 +126,8 @@ class PdfAnnotations {
     final quadRect=s.bounds.inflate(math.max(width-s.width,0)/2);
     final subtype=highlight?'Highlight':underline?'Underline':'Ink';
     final quad=(highlight||underline)?'/QuadPoints [${quadRect.left} ${pageHeight-quadRect.top} ${quadRect.right} ${pageHeight-quadRect.top} ${quadRect.left} ${pageHeight-quadRect.bottom} ${quadRect.right} ${pageHeight-quadRect.bottom}]':'/InkList [[$coords]]';
-    return add('<< /Type /Annot /Subtype /$subtype /Rect [$pdfRect] /NM ${unicode(s.id)} /C [${rgb(s.color)}] /CA ${highlight? s.opacity:1} /BS << /W $width /S /S >> $quad /F 4 /AP << /N ${ref(ap)} >> >>');
+    final zoteroKey = highlight || underline ? '' : '/Zotero:Key (${_zoteroInkKey(s.id)})';
+    return add('<< /Type /Annot /Subtype /$subtype /Rect [$pdfRect] /NM ${unicode(s.id)} $zoteroKey /C [${rgb(s.color)}] /CA ${highlight? s.opacity:1} /BS << /W $width /S /S >> $quad /F 4 /AP << /N ${ref(ap)} >> >>');
   }
   int pageObject(PageObject o,double pageHeight,{int? appearanceId}) {
     final r=o.rect,pdfRect='${r.left} ${pageHeight-r.bottom} ${r.right} ${pageHeight-r.top}';

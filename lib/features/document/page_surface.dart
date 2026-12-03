@@ -90,7 +90,8 @@ class _PageSurfaceState extends State<PageSurface> with TickerProviderStateMixin
             Positioned.fill(child: ValueListenableBuilder<int>(
               valueListenable: live,
               builder: (context, _, _) {
-                final object = selected.length == 1
+                final tool = c.toolGroup(c.tool);
+                final object = selected.length == 1 && (tool == InkTool.shape || tool == InkTool.lasso)
                     ? p.objects.where((o) => o.id == selected.single && o.kind == 'shape').firstOrNull
                     : null;
                 return object == null ? const SizedBox.shrink() : _shapeHandles(object);
