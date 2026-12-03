@@ -16,11 +16,11 @@ class PageSurface extends StatefulWidget {
   final WorkspaceController controller;
   final PdfService? pdf;
   final String documentId,pageId;
-  final bool thumbnail,presenting;
+  final bool thumbnail,presenting,readOnly;
   final int effectStep;
   final VoidCallback? onWriting;
   const PageSurface({super.key,required this.controller,required this.documentId,required this.pageId,this.pdf,
-    this.thumbnail=false,this.presenting=false,this.effectStep=999,this.onWriting});
+    this.thumbnail=false,this.presenting=false,this.readOnly=false,this.effectStep=999,this.onWriting});
   @override State<PageSurface> createState()=>_PageSurfaceState();
 }
 class _PageSurfaceState extends State<PageSurface> with TickerProviderStateMixin {
@@ -37,6 +37,8 @@ class _PageSurfaceState extends State<PageSurface> with TickerProviderStateMixin
   final selected=<String>{};
   InkStroke? draft;
   int? pointer;
+  int? _handlingPointer;
+  bool _touchShape = false;
   Offset? start,last;
   List<Offset> guides=[];
   double scale=1;
@@ -48,31 +50,53 @@ class _PageSurfaceState extends State<PageSurface> with TickerProviderStateMixin
   Timer? laserTimer;
   @override void dispose(){effectAnimation.dispose();laserFade.dispose();live.dispose();laserTimer?.cancel();super.dispose();}
   Offset local(Offset p)=>p/scale;
-  bool accepts(PointerEvent e)=>!widget.thumbnail&&!widget.presenting&&!c.locked&&
+  bool accepts(PointerEvent e)=>!widget.thumbnail&&!widget.presenting&&!widget.readOnly&&!c.locked&&
     (e.kind==PointerDeviceKind.stylus||e.kind==PointerDeviceKind.invertedStylus||e.kind==PointerDeviceKind.mouse||c.settings['palmRejection']==false);
   @override Widget build(BuildContext context)=>LayoutBuilder(builder:(context,box){
     final p=page;scale=box.maxWidth/p.width;
     final key='${p.source}:${p.sourcePage}:${p.sourceScale}:${p.sourceX}:${p.sourceY}:${(box.maxWidth*MediaQuery.devicePixelRatioOf(context)).round()}';
     if(_sourceKey!=key){_sourceKey=key;_image=widget.pdf?.render(p,width:box.maxWidth*MediaQuery.devicePixelRatioOf(context));_text=null;}
     return Listener(onPointerDown:_down,onPointerMove:_move,onPointerUp:_up,onPointerCancel:_cancel,
-      child:GestureDetector(behavior:HitTestBehavior.opaque,onLongPressStart:widget.thumbnail||widget.presenting?null:(d)=>_longPress(local(d.localPosition)),
+      child:GestureDetector(behavior:HitTestBehavior.opaque,
+        onTapUp: !widget.thumbnail && !widget.readOnly && !widget.presenting && c.tool == InkTool.shape
+          ? (details) {
+            if (!_touchShape || c.locked || c.laser) return;
+            c.activate(widget.documentId);
+            final index = c.data.documents[widget.documentId]!.pages.indexWhere((p) => p.id == widget.pageId);
+            c.setPage(index, widget.documentId);
+            final at = local(details.localPosition);
+            _placeShape(at, at);
+            live.value++;
+            c.changed();
+          } : null,
+        onLongPressStart:widget.thumbnail||widget.presenting||widget.readOnly?null:(d)=>_longPress(local(d.localPosition)),
         child:RepaintBoundary(child:ColoredBox(color:Color(p.paperColor),child:Stack(clipBehavior:Clip.hardEdge,children:[
           if(p.source!=null&&_image!=null)Positioned(left:p.sourceX*scale,top:p.sourceY*scale,width:p.sourceWidth*p.sourceScale*scale,height:p.sourceHeight*p.sourceScale*scale,child:FutureBuilder<dynamic>(future:_image,builder:(context,snapshot){
             if(snapshot.hasError)return const Center(child:Icon(Icons.broken_image_outlined));
             if(snapshot.data==null)return const Center(child:SizedBox(width:22,height:22,child:CircularProgressIndicator(strokeWidth:2)));
             return Image.memory(snapshot.data,fit:BoxFit.fill,gaplessPlayback:true,filterQuality:FilterQuality.high);
           })),
-          Positioned.fill(child:CustomPaint(painter:PaperPainter(p,hide:c.hideBackground))),
+          Positioned.fill(child:CustomPaint(painter:PaperPainter(p,hide:!widget.readOnly&&c.hideBackground))),
           Positioned.fill(child:ValueListenableBuilder<int>(valueListenable:live,builder:(context,_,child)=>CustomPaint(
             painter:InkPainter(p,c,selected:selected,draft:draft,selection:points.map((p)=>p.offset).toList(),
-              scale:scale,guides:guides,effectStep:widget.effectStep,presenting:widget.presenting,transitionIndex:transitionIndex,progress:effectAnimation.value,transitionForward:transitionForward)))) ,
+              scale:scale,guides:guides,effectStep:widget.effectStep,presenting:widget.presenting,readOnly:widget.readOnly,transitionIndex:transitionIndex,progress:effectAnimation.value,transitionForward:transitionForward)))) ,
           for(final o in p.objects.where((o)=>o.kind=='image'&&o.asset!=null))
             AnimatedBuilder(animation:effectAnimation,builder:(context,_){
               final style=widget.presenting?objectAnimation(o,p,widget.effectStep,transitionIndex,effectAnimation.value,transitionForward):(true,1.0,0.0);
               return Positioned(left:(o.x+style.$3)*scale,top:o.y*scale,width:o.width*scale,height:o.height*scale,
                 child:IgnorePointer(child:Opacity(opacity:style.$1?style.$2:0,child:Transform.rotate(angle:o.rotation,child:widget.pdf==null?const SizedBox.shrink():Image.file(widget.pdf!.asset(o.asset!),fit:BoxFit.fill)))));
             }),
-          if(!widget.thumbnail)Positioned.fill(child:IgnorePointer(child:ValueListenableBuilder<int>(valueListenable:live,builder:(context,_,child)=>CustomPaint(painter:LaserPainter(
+          if (!widget.thumbnail && !widget.readOnly && !widget.presenting && !c.locked)
+            Positioned.fill(child: ValueListenableBuilder<int>(
+              valueListenable: live,
+              builder: (context, _, _) {
+                final object = selected.length == 1
+                    ? p.objects.where((o) => o.id == selected.single && o.kind == 'shape').firstOrNull
+                    : null;
+                return object == null ? const SizedBox.shrink() : _shapeHandles(object);
+              },
+            )),
+          if(!widget.thumbnail&&!widget.readOnly)Positioned.fill(child:IgnorePointer(child:ValueListenableBuilder<int>(valueListenable:live,builder:(context,_,child)=>CustomPaint(painter:LaserPainter(
             List.of(laser),scale,laserFade.value,c.settings['laserStyle']??'tail'))))),
         ])))));
   });
@@ -82,7 +106,8 @@ class _PageSurfaceState extends State<PageSurface> with TickerProviderStateMixin
       laserTimer=Timer(const Duration(milliseconds:500),(){if(mounted){laser.clear();live.value++;}});});
   }
   void _down(PointerDownEvent e) {
-    if(widget.thumbnail)return;
+    if(widget.thumbnail||widget.readOnly||_handlingPointer==e.pointer)return;
+    _touchShape = pointer == null && e.kind == PointerDeviceKind.touch && !accepts(e);
     if(c.laser){_showLaser(local(e.localPosition));return;}
     if(!accepts(e)||c.tool==InkTool.hand)return;
     if(pointer!=null){_cancel(e);return;}
@@ -91,7 +116,7 @@ class _PageSurfaceState extends State<PageSurface> with TickerProviderStateMixin
     c.setPage(index,widget.documentId);
     final tool=e.kind==PointerDeviceKind.invertedStylus?InkTool.eraser:c.tool;
     if(drawingTools.contains(tool)) {
-      points=[_point(e)];draft=InkStroke(tool:tool,color:c.color,width:c.width,points:points);live.value++;
+      points=[_point(e)];draft=InkStroke(tool:tool,color:c.color,width:c.width,points:points,opacity:tool==InkTool.highlighter ? (c.settings['highlightOpacity'] as num?)?.toDouble() ?? .34 : .34);live.value++;
     }else if(tool==InkTool.eraser){c.checkpoint(widget.documentId);erasing=true;_erase(start!);}
     else if(tool==InkTool.text){pointer=null;_newText(start!);}
     else if(tool==InkTool.lasso||tool==InkTool.rectangleSelect){
@@ -110,7 +135,7 @@ class _PageSurfaceState extends State<PageSurface> with TickerProviderStateMixin
     return InkPoint(p.dx,p.dy,pressure.clamp(.05,1),e.timeStamp.inMilliseconds,e.tilt);
   }
   void _move(PointerMoveEvent e) {
-    if(c.laser&&!widget.thumbnail){_showLaser(local(e.localPosition));return;}
+    if(c.laser&&!widget.thumbnail&&!widget.readOnly){_showLaser(local(e.localPosition));return;}
     if(pointer!=e.pointer)return;
     final p=local(e.localPosition),delta=p-(last??p);last=p;
     if(erasing){_erase(p);return;}
@@ -129,7 +154,21 @@ class _PageSurfaceState extends State<PageSurface> with TickerProviderStateMixin
     }
     points.add(_point(e));live.value++;
   }
-  void _erase(Offset p){page.strokes=InkEngine.erase(page.strokes,p,c.width*3+5,whole:c.settings['wholeEraser']==true);live.value++;}
+  void _erase(Offset point) {
+    final strokes = page.strokes;
+    final whole = c.settings['wholeEraser'] == true;
+    if (c.settings['highlightEraser'] == true) {
+      page.strokes = [
+        for (final stroke in strokes)
+          if (stroke.tool == InkTool.highlighter)
+            ...InkEngine.erase([stroke], point, c.width * 3 + 5, whole: whole)
+          else stroke,
+      ];
+    } else {
+      page.strokes = InkEngine.erase(strokes, point, c.width * 3 + 5, whole: whole);
+    }
+    live.value++;
+  }
   Future<void> _up(PointerUpEvent e) async {
     if(e.pointer!=pointer)return;
     pointer=null;
@@ -139,15 +178,26 @@ class _PageSurfaceState extends State<PageSurface> with TickerProviderStateMixin
       // Release this gesture before OCR/text lookup yields. Its completion must
       // not clear a new pen gesture that started while recognition was pending.
       _reset();
-      if((stroke.tool==InkTool.highlighter||stroke.tool==InkTool.underline)&&c.settings['highlightMode']=='straight'&&stroke.points.length>1){stroke.points=[stroke.points.first,stroke.points.last];}
-      if((stroke.tool==InkTool.highlighter||stroke.tool==InkTool.underline)&&c.settings['highlightMode']=='text'&&widget.pdf!=null){
-        final hits=await (_text??=widget.pdf!.text(target).catchError((Object _)=><TextHit>[]));
-        if(!mounted||c.locked||!identical(c.data.documents[widget.documentId]?.pages.where((p)=>p.id==widget.pageId).firstOrNull,target))return;
-        if(stroke.points.isNotEmpty){final bounds=stroke.bounds.inflate(5);final lines=hits.where((h)=>h.rect.overlaps(bounds)).toList();
-          if(lines.isNotEmpty){c.checkpoint(widget.documentId);for(final hit in lines){final fill=c.settings['highlightFill']??'full';final y=stroke.tool==InkTool.underline?hit.rect.bottom:fill=='bottom'?hit.rect.bottom-hit.rect.height*.18:hit.rect.center.dy;
-            target.strokes.add(InkStroke(tool:stroke.tool,color:stroke.color,width:stroke.tool==InkTool.underline?stroke.width:hit.rect.height*(fill=='full'?1.0:fill=='middle'? .5:.35),
-              points:[InkPoint(hit.rect.left,y,.5,0),InkPoint(hit.rect.right,y,.5,1)]));}
-            c.rememberTool();c.changed();return;}}}
+      final highlight = stroke.tool == InkTool.highlighter || stroke.tool == InkTool.underline;
+      final matchHighlight = highlight && c.settings['highlightMode'] == 'text';
+      final matchUnderline = WorkspaceController.penTools.contains(stroke.tool) &&
+          c.settings['autoUnderline'] == true && _underlineCandidate(stroke);
+      if (highlight && c.settings['highlightMode'] == 'straight' && stroke.points.length > 1) {
+        stroke.points = [stroke.points.first, stroke.points.last];
+      }
+      if ((matchHighlight || matchUnderline) && stroke.points.length > 1) {
+        final hits = await (_text ??= _textHits(target));
+        if (!mounted || c.locked || !identical(c.data.documents[widget.documentId]?.pages
+            .where((p) => p.id == widget.pageId).firstOrNull, target)) return;
+        final fitted = _fitText(stroke, hits, underline: matchUnderline || stroke.tool == InkTool.underline);
+        if (fitted.isNotEmpty) {
+          c.checkpoint(widget.documentId);
+          target.strokes.addAll(fitted);
+          c.rememberTool();
+          c.changed();
+          return;
+        }
+      }
       c.checkpoint(widget.documentId);target.strokes.add(stroke);c.rememberTool();c.changed();return;
     }else if(erasing){erasing=false;}
     else if((c.tool==InkTool.lasso||c.tool==InkTool.rectangleSelect)&&points.length>2){
@@ -156,14 +206,182 @@ class _PageSurfaceState extends State<PageSurface> with TickerProviderStateMixin
       selected.addAll(page.objects.where((o)=>contains(o.rect.center)).map((o)=>o.id));
       selected.addAll(page.strokes.where((s)=>s.points.any((p)=>contains(p.offset))).map((s)=>s.id));
     }else if(c.tool==InkTool.shape&&start!=null&&last!=null){
-      final r=Rect.fromPoints(start!,last!);if(r.longestSide>4){c.checkpoint(widget.documentId);page.objects.add(PageObject(kind:'shape',shape:c.shape,x:r.left,y:r.top,width:math.max(r.width,1),height:math.max(r.height,1),color:c.color,lineWidth:c.width));c.rememberTool();}
+      _placeShape(start!, last!);
     }else if(c.tool==InkTool.figure&&start!=null&&last!=null){
       final r=Rect.fromPoints(start!,last!).intersect(Rect.fromLTWH(0,0,page.width,page.height));
       if(r.width>8&&r.height>8)await _figure(r);
     }
     _reset();c.changed();
-    if(selected.isNotEmpty&&mounted)_selectionMenu();
+    if(selected.isNotEmpty&&mounted&&(c.tool==InkTool.lasso||c.tool==InkTool.rectangleSelect))_selectionMenu();
   }
+  void _placeShape(Offset from, Offset to) {
+      final r = Rect.fromPoints(from, to);
+      final hit = r.longestSide <= 4 ? page.objects.reversed
+          .where((o) => o.kind == 'shape' && o.rect.inflate(3).contains(from)).firstOrNull : null;
+      if (hit != null) {
+        if (!selected.remove(hit.id)) selected..clear()..add(hit.id);
+      } else {
+        final size = r.longestSide > 4 ? r : Rect.fromLTWH(
+          from.dx, from.dy, math.min(94, page.width * .22), math.min(58, page.height * .14));
+        final object = PageObject(kind: 'shape', shape: c.shape,
+          x: size.left, y: size.top, width: math.max(size.width, 1), height: math.max(size.height, 1),
+          color: c.color, lineWidth: c.width);
+        c.checkpoint(widget.documentId);
+        page.objects.add(object);
+        selected..clear()..add(object.id);
+        c.rememberTool();
+      }
+  }
+
+  Widget _shapeHandles(PageObject object) {
+    final rotation = object.rotation;
+    Offset rotated(Offset at) {
+      final delta = at - object.rect.center;
+      return (object.rect.center + Offset(
+        delta.dx * math.cos(rotation) - delta.dy * math.sin(rotation),
+        delta.dx * math.sin(rotation) + delta.dy * math.cos(rotation),
+      )) * scale;
+    }
+
+    Widget handle(Offset point, String label, IconData icon, {void Function(DragUpdateDetails)? move, VoidCallback? tap}) {
+      return Positioned(
+        left: (point.dx - 16).clamp(0, math.max(0, page.width * scale - 32)),
+        top: (point.dy - 16).clamp(0, math.max(0, page.height * scale - 32)),
+        width: 32, height: 32,
+        child: Listener(
+          onPointerDown: (event) => _handlingPointer = event.pointer,
+          onPointerUp: (_) => _handlingPointer = null,
+          onPointerCancel: (_) => _handlingPointer = null,
+          child: Tooltip(message: label, child: GestureDetector(
+            behavior: HitTestBehavior.opaque, onTap: tap,
+            onPanStart: move == null ? null : (_) => c.checkpoint(widget.documentId),
+            onPanUpdate: move,
+            onPanEnd: move == null ? null : (_) => c.changed(),
+            onPanCancel: move == null ? null : c.changed,
+            child: Center(child: DecoratedBox(
+              decoration: BoxDecoration(color: alignGold, shape: BoxShape.circle,
+                border: Border.all(color: graphite, width: 1)),
+              child: SizedBox.square(dimension: 19, child: Icon(icon, color: graphite, size: 12)),
+            )),
+          )),
+        ),
+      );
+    }
+
+    return Stack(clipBehavior: Clip.none, children: [
+      handle(rotated(object.rect.topLeft), '도형 속성', Icons.tune, tap: () => _shapeProperties(object)),
+      handle(rotated(object.rect.bottomRight), '도형 크기', Icons.open_in_full, move: (event) {
+        final delta = event.delta / scale;
+        object.width = (object.width + delta.dx * math.cos(rotation) + delta.dy * math.sin(rotation)).clamp(4, page.width * 2);
+        object.height = (object.height - delta.dx * math.sin(rotation) + delta.dy * math.cos(rotation)).clamp(4, page.height * 2);
+        live.value++;
+      }),
+      handle(rotated(object.rect.topCenter - Offset(0, 22 / scale)), '도형 회전', Icons.rotate_right, move: (event) {
+        final box = context.findRenderObject() as RenderBox;
+        final delta = box.globalToLocal(event.globalPosition) / scale - object.rect.center;
+        final angle = math.atan2(delta.dy, delta.dx) + math.pi / 2;
+        final snapped = (angle / (math.pi / 4)).round() * math.pi / 4;
+        object.rotation = (angle - snapped).abs() < .09 ? snapped : angle;
+        live.value++;
+      }),
+    ]);
+  }
+
+  Future<void> _shapeProperties(PageObject object) async {
+    final width = TextEditingController(text: object.width.toStringAsFixed(1));
+    final height = TextEditingController(text: object.height.toStringAsFixed(1));
+    final rotation = TextEditingController(text: (object.rotation * 180 / math.pi).toStringAsFixed(1));
+    final weight = TextEditingController(text: object.lineWidth.toStringAsFixed(1));
+    var color = object.color;
+    var fill = object.fillColor;
+    final accepted = await panel<bool>(context, '도형 속성', (ctx) => StatefulBuilder(
+      builder: (context, update) {
+        Widget field(String label, TextEditingController input) => Expanded(child: TextField(
+          controller: input, keyboardType: const TextInputType.numberWithOptions(decimal: true, signed: true),
+          decoration: InputDecoration(labelText: label),
+        ));
+        return Column(children: [
+          Row(children: [field('너비 (pt)', width), const SizedBox(width: 8), field('높이 (pt)', height)]),
+          const SizedBox(height: 8),
+          Row(children: [field('회전 (°)', rotation), const SizedBox(width: 8), field('선 굵기 (pt)', weight)]),
+          Wrap(children: [
+            TextButton(onPressed: () async {
+              final chosen = await colorPanel(context, c, initial: color);
+              if (context.mounted && chosen != null) update(() => color = chosen);
+            }, child: const Text('선색')),
+            TextButton(onPressed: () async {
+              final chosen = await colorPanel(context, c, initial: fill ?? color);
+              if (context.mounted && chosen != null) update(() => fill = chosen);
+            }, child: const Text('채움색')),
+            TextButton(onPressed: fill == null ? null : () => update(() => fill = null), child: const Text('채움 없음')),
+          ]),
+          FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('적용')),
+        ]);
+      },
+    ));
+    if (mounted && accepted == true) {
+      double numeric(TextEditingController controller, double current, double min, double max) {
+        final result = double.tryParse(controller.text);
+        return result == null || !result.isFinite ? current : result.clamp(min, max);
+      }
+      c.mutatePage((page) {
+        final target = page.objects.where((o) => o.id == object.id).firstOrNull;
+        if (target == null) return;
+        target.width = numeric(width, target.width, 1, page.width * 2);
+        target.height = numeric(height, target.height, 1, page.height * 2);
+        target.rotation = numeric(rotation, target.rotation * 180 / math.pi, -360, 360) * math.pi / 180;
+        target.lineWidth = numeric(weight, target.lineWidth, .1, 72);
+        target.color = color;
+        target.fillColor = fill;
+      }, documentId: widget.documentId, pageId: widget.pageId);
+    }
+    Future<void>.delayed(const Duration(milliseconds: 400), () {
+      for (final input in [width, height, rotation, weight]) { input.dispose(); }
+    });
+  }
+
+  bool _underlineCandidate(InkStroke stroke) {
+    if (stroke.points.length < 3) return false;
+    final dx = (stroke.points.last.x - stroke.points.first.x).abs();
+    final y = stroke.points.map((point) => point.y);
+    return dx >= 12 && (y.reduce(math.max) - y.reduce(math.min)) <= math.min(7, dx * .18);
+  }
+
+  Future<List<TextHit>> _textHits(NotePage target) async {
+    final pdf = widget.pdf;
+    final hits = pdf == null ? <TextHit>[] : await pdf.text(target).catchError((Object _) => <TextHit>[]);
+    return [
+      ...hits,
+      for (final object in target.objects.where((o) => o.kind == 'text' && o.text.isNotEmpty && o.rotation.abs() < .02))
+        for (final entry in object.text.split('\n').indexed)
+          if (entry.$2.trim().isNotEmpty)
+            TextHit(entry.$2, Rect.fromLTWH(object.x, object.y + entry.$1 * object.fontSize * 1.35,
+              math.min(object.width, entry.$2.length * object.fontSize * .55), object.fontSize * 1.35)),
+    ];
+  }
+
+  List<InkStroke> _fitText(InkStroke stroke, List<TextHit> hits, {required bool underline}) {
+    final bounds = stroke.bounds;
+    final matched = <InkStroke>[];
+    for (final hit in hits) {
+      final left = math.max(hit.rect.left, bounds.left);
+      final right = math.min(hit.rect.right, bounds.right);
+      if (right - left < math.min(6, hit.rect.width * .4)) continue;
+      final targetY = underline ? hit.rect.bottom : hit.rect.center.dy;
+      final tolerance = underline ? (hit.rect.height * .3).clamp(2, 6) : hit.rect.height * .55;
+      if ((bounds.center.dy - targetY).abs() > tolerance) continue;
+      final fill = c.settings['highlightFill'] ?? 'full';
+      final width = underline ? stroke.width : hit.rect.height * (fill == 'full' ? 1.0 : fill == 'middle' ? .5 : .35);
+      final y = !underline && fill == 'bottom' ? hit.rect.bottom - width / 2 : targetY;
+      matched.add(InkStroke(
+        tool: underline ? InkTool.underline : stroke.tool, color: stroke.color,
+        width: width, opacity: stroke.opacity,
+        points: [InkPoint(left, y, .5, 0), InkPoint(right, y, .5, 1)],
+      ));
+    }
+    return matched;
+  }
+
   void _cancel(PointerEvent e){
     // Android can cancel a palm/finger pointer while the pen is still down.
     if(e.pointer!=pointer)return;
@@ -172,7 +390,7 @@ class _PageSurfaceState extends State<PageSurface> with TickerProviderStateMixin
   void _reset(){points=[];draft=null;start=null;last=null;guides=[];live.value++;}
   Future<void> _newText(Offset at) async {
     final text=await askText(context,'글자',label:'내용',multiline:true);if(text==null||!mounted)return;
-    c.mutatePage((p)=>p.objects.add(PageObject(text:text,x:at.dx,y:at.dy,color:c.color)),documentId:widget.documentId,pageId:widget.pageId);
+    c.mutatePage((p)=>p.objects.add(PageObject(text:text,x:at.dx,y:at.dy,color:c.color,fontSize:(c.settings['textSize'] as num?)?.toDouble()??18,align:c.settings['textAlign'] as String? ?? 'left')),documentId:widget.documentId,pageId:widget.pageId);
   }
   Future<void> _figure(Rect r) async {
     if(widget.pdf==null||page.source==null)return;
@@ -311,15 +529,15 @@ class PaperPainter extends CustomPainter {
 class InkPainter extends CustomPainter {
   final NotePage page;final WorkspaceController controller;
   final Set<String> selected;final InkStroke? draft;final List<Offset> selection,guides;
-  final double scale,progress;final int effectStep,transitionIndex;final bool presenting,transitionForward;
-  InkPainter(this.page,this.controller,{this.selected=const {},this.draft,this.selection=const [],this.scale=1,this.guides=const [],this.effectStep=999,this.presenting=false,this.progress=1,this.transitionIndex=-1,this.transitionForward=true});
+  final double scale,progress;final int effectStep,transitionIndex;final bool presenting,transitionForward,readOnly;
+  InkPainter(this.page,this.controller,{this.selected=const {},this.draft,this.selection=const [],this.scale=1,this.guides=const [],this.effectStep=999,this.presenting=false,this.readOnly=false,this.progress=1,this.transitionIndex=-1,this.transitionForward=true});
   @override void paint(Canvas canvas,Size size) {
     canvas.save();canvas.scale(scale);
     final focus=controller.session['focusHit'] as Map?;
-    if(!presenting&&focus?['page']==page.id){final r=focus!['rect'] as List;
+    if(!presenting&&!readOnly&&focus?['page']==page.id){final r=focus!['rect'] as List;
       canvas.drawRect(Rect.fromLTWH((r[0] as num).toDouble(),(r[1] as num).toDouble(),(r[2] as num).toDouble(),(r[3] as num).toDouble()).inflate(2),Paint()..color=photoYellow.withValues(alpha:.3));}
     for(final o in page.objects.where((o)=>o.kind=='mask'))canvas.drawRect(o.rect,Paint()..color=Color(page.paperColor));
-    if(!controller.hideInk){for(final stroke in page.strokes)drawStroke(canvas,stroke);if(draft!=null)drawStroke(canvas,draft!);}
+    if(readOnly||!controller.hideInk){for(final stroke in page.strokes)drawStroke(canvas,stroke);if(draft!=null)drawStroke(canvas,draft!);}
     for(final o in page.objects.where((o)=>o.kind!='mask')){
       final style=presenting?objectAnimation(o,page,effectStep,transitionIndex,progress,transitionForward):(true,1.0,0.0);
       if(!style.$1||style.$2<=0)continue;
@@ -340,7 +558,7 @@ class InkPainter extends CustomPainter {
       else{path.moveTo(selection.first.dx,selection.first.dy);for(final p in selection.skip(1))path.lineTo(p.dx,p.dy);}
       canvas.drawPath(path,Paint()..color=opticalBlue..style=PaintingStyle.stroke..strokeWidth=1/scale);}
     for(final line in guides){canvas.drawLine(line.dx<0?Offset(0,line.dy):Offset(line.dx,0),line.dx<0?Offset(page.width,line.dy):Offset(line.dx,page.height),Paint()..color=opticalBlue..strokeWidth=.7/scale);}
-    if(controller.guides&&!presenting){final paint=Paint()..color=opticalBlue.withValues(alpha:.6)..strokeWidth=.6;
+    if(controller.guides&&!presenting&&!readOnly){final paint=Paint()..color=opticalBlue.withValues(alpha:.6)..strokeWidth=.6;
       canvas.drawLine(Offset(0,page.height/2),Offset(page.width,page.height/2),paint);
       for(var x=0.0;x<page.width;x+=10)canvas.drawLine(Offset(x,0),Offset(x,x%50==0?16:8),paint);
       canvas.drawArc(Rect.fromCircle(center:Offset(page.width/2,page.height/2),radius:70),math.pi,math.pi,false,paint..style=PaintingStyle.stroke);}
@@ -349,7 +567,7 @@ class InkPainter extends CustomPainter {
   static void drawStroke(Canvas canvas,InkStroke stroke) {
     if(stroke.points.isEmpty)return;
     final highlight=stroke.tool==InkTool.highlighter;
-    final pen=Paint()..color=Color(stroke.color).withValues(alpha:highlight? .34:stroke.tool==InkTool.pencil? .68:1)
+    final pen=Paint()..color=Color(stroke.color).withValues(alpha:highlight? stroke.opacity:stroke.tool==InkTool.pencil? .68:1)
       ..strokeCap=highlight?StrokeCap.square:StrokeCap.round..strokeJoin=StrokeJoin.round..style=PaintingStyle.stroke;
     if(highlight||stroke.tool==InkTool.underline){
       final path=Path()..moveTo(stroke.points.first.x,stroke.points.first.y);for(final p in stroke.points.skip(1))path.lineTo(p.x,p.y);
@@ -370,12 +588,18 @@ class InkPainter extends CustomPainter {
     switch(o.shape){
       case 'line':canvas.drawLine(r.topLeft,r.bottomRight,paint);
       case 'arrow':canvas.drawLine(r.topLeft,r.bottomRight,paint);final a=math.atan2(o.height,o.width);for(final d in [-.5,.5])canvas.drawLine(r.bottomRight,r.bottomRight-Offset(math.cos(a+d),math.sin(a+d))*14,paint);
-      case 'circle':canvas.drawOval(r,paint);
+      case 'circle':
+        if (o.fillColor != null) canvas.drawOval(r, Paint()..color = Color(o.fillColor!));
+        canvas.drawOval(r,paint);
       case 'triangle':case 'star':case 'polygon':case 'hexagon':
         final count=o.shape=='triangle'?3:o.shape=='star'?10:o.shape=='hexagon'?6:5,path=Path();
         for(var i=0;i<count;i++){final a=-math.pi/2+i*math.pi*2/count,f=o.shape=='star'&&i.isOdd? .43:1.0;
-          final p=r.center+Offset(math.cos(a)*o.width/2*f,math.sin(a)*o.height/2*f);if(i==0)path.moveTo(p.dx,p.dy);else path.lineTo(p.dx,p.dy);}path.close();canvas.drawPath(path,paint);
-      default:canvas.drawRect(r,paint);
+          final p=r.center+Offset(math.cos(a)*o.width/2*f,math.sin(a)*o.height/2*f);if(i==0)path.moveTo(p.dx,p.dy);else path.lineTo(p.dx,p.dy);}path.close();
+        if (o.fillColor != null) canvas.drawPath(path, Paint()..color = Color(o.fillColor!));
+        canvas.drawPath(path,paint);
+      default:
+        if (o.fillColor != null) canvas.drawRect(r, Paint()..color = Color(o.fillColor!));
+        canvas.drawRect(r,paint);
     }
   }
   @override bool shouldRepaint(covariant InkPainter old)=>true;

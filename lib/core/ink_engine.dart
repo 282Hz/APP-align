@@ -83,6 +83,7 @@ class InkEngine {
                 tool: stroke.tool,
               color: stroke.color,
               width: stroke.width,
+              opacity: stroke.opacity,
               points: segment,
             ),
           );

@@ -105,12 +105,12 @@ class PdfAnnotations {
     if(s.points.length==1){final p=s.points.first;commands.write('${p.x-r.left} ${r.bottom-p.y} m ${p.x-r.left+.01} ${r.bottom-p.y} l ');}
     else for(var i=0;i<s.points.length;i++){final p=s.points[i];commands.write('${p.x-r.left} ${r.bottom-p.y} ${i==0?'m':'l'} ');}
     commands.write('S Q');
-    final ap=appearance(r.width,r.height,commands.toString(),resources:highlight?'<< /ExtGState << /GS0 << /Type /ExtGState /CA .34 /ca .34 /BM /Multiply >> >> >>':'<< >>');
+    final ap=appearance(r.width,r.height,commands.toString(),resources:highlight?'<< /ExtGState << /GS0 << /Type /ExtGState /CA ${s.opacity} /ca ${s.opacity} /BM /Multiply >> >> >>':'<< >>');
     final coords=(s.points.length==1?[s.points.first,s.points.first]:s.points).map((p)=>'${p.x} ${pageHeight-p.y}').join(' ');
     final quadRect=s.bounds.inflate(math.max(width-s.width,0)/2);
     final subtype=highlight?'Highlight':underline?'Underline':'Ink';
     final quad=(highlight||underline)?'/QuadPoints [${quadRect.left} ${pageHeight-quadRect.top} ${quadRect.right} ${pageHeight-quadRect.top} ${quadRect.left} ${pageHeight-quadRect.bottom} ${quadRect.right} ${pageHeight-quadRect.bottom}]':'/InkList [[$coords]]';
-    return add('<< /Type /Annot /Subtype /$subtype /Rect [$pdfRect] /NM ${unicode(s.id)} /C [${rgb(s.color)}] /CA ${highlight? .34:1} /BS << /W $width /S /S >> $quad /F 4 /AP << /N ${ref(ap)} >> >>');
+    return add('<< /Type /Annot /Subtype /$subtype /Rect [$pdfRect] /NM ${unicode(s.id)} /C [${rgb(s.color)}] /CA ${highlight? s.opacity:1} /BS << /W $width /S /S >> $quad /F 4 /AP << /N ${ref(ap)} >> >>');
   }
   int pageObject(PageObject o,double pageHeight,{int? appearanceId}) {
     final r=o.rect,pdfRect='${r.left} ${pageHeight-r.bottom} ${r.right} ${pageHeight-r.top}';
@@ -118,12 +118,35 @@ class PdfAnnotations {
     int? ap=appearanceId;
     if(ap==null&&(shape||mask)) {
       var cmd='q ${rgb(mask?0xffffffff:o.color)} ${mask?'rg':'RG'} ${o.lineWidth} w ';
+      final fill = o.fillColor;
+      final draw = fill == null ? 'S' : 'B';
+      if (fill != null && !mask) cmd += '${rgb(fill)} rg ';
       if(mask)cmd+='0 0 ${o.width} ${o.height} re f';
-      else if(o.shape=='line'||o.shape=='arrow')cmd+='0 ${o.height} m ${o.width} 0 l S';
-      else if(o.shape=='circle'){
+      else if(o.shape=='line'||o.shape=='arrow') {
+        cmd += '0 ${o.height} m ${o.width} 0 l ';
+        if (o.shape == 'arrow') {
+          final angle = math.atan2(o.height, o.width);
+          for (final delta in [-.5, .5]) {
+            cmd += '${o.width - 14 * math.cos(angle + delta)} ${14 * math.sin(angle + delta)} m ${o.width} 0 l ';
+          }
+        }
+        cmd += 'S';
+      } else if(o.shape=='circle'){
         final x=o.width/2,y=o.height/2,k=.5522848;
-        cmd+='$x 0 m ${x+x*k} 0 ${2*x} ${y-y*k} ${2*x} $y c ${2*x} ${y+y*k} ${x+x*k} ${2*y} $x ${2*y} c ${x-x*k} ${2*y} 0 ${y+y*k} 0 $y c 0 ${y-y*k} ${x-x*k} 0 $x 0 c S';
-      }else cmd+='0 0 ${o.width} ${o.height} re S';
+        cmd+='$x 0 m ${x+x*k} 0 ${2*x} ${y-y*k} ${2*x} $y c ${2*x} ${y+y*k} ${x+x*k} ${2*y} $x ${2*y} c ${x-x*k} ${2*y} 0 ${y+y*k} 0 $y c 0 ${y-y*k} ${x-x*k} 0 $x 0 c $draw';
+      } else if (['triangle', 'star', 'polygon', 'hexagon'].contains(o.shape)) {
+        final count = switch (o.shape) {'triangle' => 3, 'star' => 10, 'hexagon' => 6, _ => 5};
+        for (var i = 0; i < count; i++) {
+          final angle = -math.pi / 2 + i * math.pi * 2 / count;
+          final radius = o.shape == 'star' && i.isOdd ? .43 : 1;
+          final x = o.width / 2 * (1 + math.cos(angle) * radius);
+          final y = o.height / 2 * (1 - math.sin(angle) * radius);
+          cmd += '$x $y ${i == 0 ? 'm' : 'l'} ';
+        }
+        cmd += 'h $draw';
+      } else {
+        cmd += '0 0 ${o.width} ${o.height} re $draw';
+      }
       ap=appearance(o.width,o.height,'$cmd Q');
     }
     final subtype=text?'FreeText':shape?(o.shape=='circle'?'Circle':'Square'):'Stamp';
