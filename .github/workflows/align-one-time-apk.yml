@@ -1,0 +1,107 @@
+name: APP-align one-time test APK
+on:
+  push:
+    branches: [codex/align-apk-once-ae15adf]
+    paths: [.github/workflows/align-one-time-apk.yml]
+permissions:
+  contents: read
+jobs:
+  build:
+    if: github.run_attempt == 1
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: ae15adfc1a8af643c59bcf342e3b243b98286baf
+          persist-credentials: false
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          flutter-version: '3.50.1'
+      - name: Configure separate test app
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          gradle = Path('android/app/build.gradle.kts')
+          manifest = Path('android/app/src/main/AndroidManifest.xml')
+          for path, old, new in [
+              (gradle, 'applicationId = "com.twoeighthertz.align_notes"', 'applicationId = "com.twoeighthertz.align_notes.onetime"'),
+              (manifest, 'android:label="Align Notes"', 'android:label="Align Notes 테스트"'),
+          ]:
+              content = path.read_text()
+              assert content.count(old) == 1
+              path.write_text(content.replace(old, new))
+          PY
+      - name: Generate temporary signing key
+        run: |
+          python3 - <<'PY'
+          import os, secrets, subprocess
+          from pathlib import Path
+          os.umask(0o077)
+          key = Path(os.environ["RUNNER_TEMP"]) / "align-onetime.p12"
+          password = secrets.token_hex(24)
+          subprocess.run(["keytool", "-genkeypair", "-storetype", "PKCS12",
+                          "-keystore", str(key), "-storepass", password, "-keypass", password,
+                          "-alias", "align-test", "-keyalg", "RSA", "-keysize", "2048",
+                          "-validity", "365", "-dname", "CN=Align Notes One-time Test"], check=True)
+          Path("android/key.properties").write_text(
+              f"storeFile={key}\nkeyAlias=align-test\nkeyPassword={password}\nstorePassword={password}\n"
+          )
+          PY
+      - name: Build ARM64 APK
+        run: flutter --suppress-analytics build apk --release --target-platform android-arm64
+      - name: Verify signature and encrypt APK
+        shell: bash
+        run: |
+          apk=build/app/outputs/flutter-apk/app-release.apk
+          signing_tool=$(find "$ANDROID_HOME/build-tools" -name apksigner -type f | sort -V | tail -n 1)
+          test -n "$signing_tool"
+          "$signing_tool" verify --print-certs "$apk" | tee "$RUNNER_TEMP/align-cert-check.txt"
+          grep -F 'CN=Align Notes One-time Test' "$RUNNER_TEMP/align-cert-check.txt"
+          "$(dirname "$signing_tool")/aapt2" dump badging "$apk" > "$RUNNER_TEMP/align-apk-info.txt"
+          grep -F "package: name='com.twoeighthertz.align_notes.onetime'" "$RUNNER_TEMP/align-apk-info.txt"
+          grep -F "application-label:'Align Notes 테스트'" "$RUNNER_TEMP/align-apk-info.txt"
+          unzip -tqq "$apk"
+          unzip -l "$apk" 'lib/arm64-v8a/libapp.so'
+          sha256sum "$apk"
+          cat > "$RUNNER_TEMP/artifact-cert.pem" <<'CERTIFICATE'
+          -----BEGIN CERTIFICATE-----
+          MIIELTCCApWgAwIBAgIUbbbrIc/+ngFhM2TfGWwStW+/WQYwDQYJKoZIhvcNAQEL
+          BQAwJjEkMCIGA1UEAwwbQVBQLWFsaWduIG9uZS10aW1lIGFydGlmYWN0MB4XDTI2
+          MTIwNDE0MTg1MFoXDTI2MTIwNzE0MTg1MFowJjEkMCIGA1UEAwwbQVBQLWFsaWdu
+          IG9uZS10aW1lIGFydGlmYWN0MIIBojANBgkqhkiG9w0BAQEFAAOCAY8AMIIBigKC
+          AYEA4eo3W3afJ9oYf0cZ2aCVz1rAsDM87FbAVAZJt+KT/1ZkzJoctHyPNvI8gy07
+          G2V70QS8uBra/PfA4t5lh/PUTbwXQgVhHv7ZU/s3OZOo0aG7jz3PXHXfn/kVWfem
+          gAQdvy55I1+qIHi2pAmqI+LxHoUdjZW9tOyaShDvvcqnzS5GaNABe6hyc7XwbQgo
+          cOe82/cRd3dNhlEGNPf0WLUyvthxnjgOLgDYxGdaGlm73BhR7RWkulMqS0xkEwgp
+          QgJRsu2kA3BlYcOZ8bKSnFhsHFhhvtRgk95SeX5pcebe1tMANzYFz0E/Ns1T80sU
+          EJH2P+A3dbRAAdhkA/f5/UtIHh1FEvY1uI1w/NDZ9mtZj5aQe6INVGrlxauWoqYL
+          SzGzhhdao3tzPldMg3UKZL8ZKCJOeVumfEeOgOnxOGUY9gwiaNJyNNrddRomJLlX
+          8kgI+b+G3lO+GcV7EI43IdaoNmQUuU0jajWPm54wDsyRuQJeNFUOLYgu/0jplSST
+          TdO7AgMBAAGjUzBRMB0GA1UdDgQWBBRQE3EXb+j5Q/LtQydCPD4U6bgP8jAfBgNV
+          HSMEGDAWgBRQE3EXb+j5Q/LtQydCPD4U6bgP8jAPBgNVHRMBAf8EBTADAQH/MA0G
+          CSqGSIb3DQEBCwUAA4IBgQAqpuSBgqrz11+dYCY4CzpZzV3A8+rR26wWMkSZTR5V
+          eTeJVQNGwjrg26uPw5FYIyZ+euLr/L3EYkHj1ny4VJhdw2ACQBpg2L6Dapdmy3Ce
+          BU5QlU+8yCXPNtxyNeJwIbHvdnYvWT+5koZzqIwhsHcDp+yu/pAVoUo7Rz2ypppX
+          2vr70j17SLnDoVGzvoLrs2tRhtKWS75H01V0V+N/DwPjDsABqgjTdjS6vr5lkY2o
+          PVOdXMqYuatWpWkhW5amCkeCyC+d6BKqD6AIMa+OOamh/I6U3zoxdB4Tjsq88hpB
+          U0s7oljal3m+iwB1VGznFo/OfHpAGwHHGK1ZSzZA6DQVE7x+tdaq46jB8twlEMb8
+          tfZvwc6Y9f4NECu+ZdD2wTRZJSHDwLHlGByV9RZXN53mKSXkbBiLbZfCJsrBJ6oV
+          NrpogR4nhJ6csUHE3mtIj79xYy590h2Bxlb/VR21sUMVSv2lpmhf+m0OM4TStOyw
+          LowLLhv+cTPMGFWPBMo11Sw=
+          -----END CERTIFICATE-----
+          CERTIFICATE
+          openssl cms -encrypt -binary -aes-256-cbc -in "$apk" -outform DER \
+            -out Align-Notes-Test-ae15adf-arm64.apk.cms "$RUNNER_TEMP/artifact-cert.pem"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Align-Notes-Test-ae15adf-encrypted
+          path: Align-Notes-Test-ae15adf-arm64.apk.cms
+          if-no-files-found: error
+          retention-days: 1
+          compression-level: 0
