@@ -69,28 +69,8 @@ class TransferService {
       originalPresentation=await pdfs.store.putBlob(bytes);
       pages = await PptxService(pdfs.store).import(bytes);
     } else if (['jpg', 'jpeg', 'png'].contains(ext)) {
-      final bitmap = await decodeImageInBackground(bytes);
-      if (bitmap == null) throw const FormatException('이미지 해석 실패');
-      final normalized = await encodePngInBackground(bitmap);
-      final hash = await pdfs.store.putBlob(normalized);
-      final scale = math.min(1.0, 1000 / bitmap.width);
-      final w = bitmap.width * scale, h = bitmap.height * scale;
-      pages = [
-        NotePage(
-          width: w,
-          height: h,
-          objects: [
-            PageObject(
-              kind: 'image',
-              asset: hash,
-              x: 0,
-              y: 0,
-              width: w,
-              height: h,
-            ),
-          ],
-        ),
-      ];
+      final object = await imageObject(bytes);
+      pages = [NotePage(width: object.width, height: object.height, objects: [object])];
     } else {
       throw FormatException('지원하지 않는 형식: $ext');
     }
@@ -104,32 +84,131 @@ class TransferService {
     final doc=controller.addDocument(name, pages: pages);if(originalPresentation!=null){doc.metadata['originalPresentation']=originalPresentation;doc.metadata['importNotice']='PPTX 기본 객체를 가져왔습니다. 복잡한 서식·차트·효과는 원본과 다를 수 있습니다.';}return doc;
   }
 
-  Future<Uint8List> blank(NotePage p) async {
+  Future<PageObject> imageObject(Uint8List bytes, {Size maxSize = const Size(1000, double.infinity)}) async {
+    final bitmap = await decodeImageInBackground(bytes);
+    if (bitmap == null) throw const FormatException('이미지 해석 실패');
+    final scale = math.min(1.0, math.min(maxSize.width / bitmap.width, maxSize.height / bitmap.height));
+    final asset = await pdfs.store.putBlob(await encodePngInBackground(bitmap));
+    return PageObject(kind: 'image', asset: asset, x: 0, y: 0, width: bitmap.width * scale, height: bitmap.height * scale);
+  }
+
+  Future<Uint8List> blank(NotePage p, {List<PageObject> text = const [], pw.Font? font}) async {
     final document = pw.Document();
     document.addPage(
       pw.Page(
         pageFormat: pdf.PdfPageFormat(p.width, p.height, marginAll: 0),
-        build: (_) => pw.Container(color: pdf.PdfColor.fromInt(p.paperColor)),
+        build: (_) => pw.Container(
+          color: pdf.PdfColor.fromInt(p.paperColor),
+          child: pw.Stack(children: [
+            for (final object in text)
+              pw.Positioned(left: object.x, top: object.y,
+                child: pw.SizedBox(width: object.width, height: object.height, child: pw.Text(
+                  object.text, style: pw.TextStyle(font: font, fontSize: object.fontSize,
+                    color: pdf.PdfColor.fromInt(object.color), lineSpacing: object.fontSize * .18),
+                  textAlign: switch (object.align) {
+                    'right' => pw.TextAlign.right, 'center' => pw.TextAlign.center, _ => pw.TextAlign.left,
+                  },
+                ))),
+          ]),
+        ),
       ),
     );
     return document.save();
   }
 
+  List<({NotePage page, int slide, int click})> presentationPages(NoteDocument document) {
+    final result = <({NotePage page, int slide, int click})>[];
+    for (final (index, page) in document.pages.indexed) {
+      final steps = <int>[];
+      var next = 0;
+      while (next < page.effects.length && page.effects[next].automatic) { next++; }
+      steps.add(0);
+      if (next > 0 && next == page.effects.length) steps.add(next);
+      while (next < page.effects.length) {
+        next++;
+        while (next < page.effects.length && page.effects[next].automatic) { next++; }
+        steps.add(next);
+      }
+      for (final (click, step) in steps.indexed) {
+        if (page.effects.isEmpty) {
+          result.add((page: page, slide: index + 1, click: click));
+          continue;
+        }
+        final frame = NotePage.fromJson(page.toJson())..id = newId()..objects = [];
+        if (click > 0) frame.bookmark = null;
+        for (final object in page.objects) {
+          final state = objectAnimation(object, page, step, -1, 1, true);
+          if (state.$1) frame.objects.add(PageObject.fromJson(object.toJson())..x += state.$3);
+        }
+        result.add((page: frame, slide: index + 1, click: click));
+      }
+    }
+    return result;
+  }
+
   Future<Uint8List> exportPdf(NoteDocument document) async {
-    final normalized = await pdfs.assemble(document.pages, blank);
+    final slides = document.metadata['originalPresentation'] is String || document.pages.any((p) => p.effects.isNotEmpty);
+    final pages = slides ? presentationPages(document).map((entry) => entry.page).toList() : document.pages;
+    return _exportPdf(pages, presentation: slides);
+  }
+
+  Uint8List exportScript(NoteDocument document) {
+    final slides = presentationPages(document);
+    final text = [
+      for (final (index, entry) in slides.indexed)
+        '페이지 ${index + 1} (슬라이드 ${entry.slide}, 클릭 ${entry.click}): ${entry.page.script}',
+    ].join('\n\n');
+    return Uint8List.fromList(utf8.encode(text));
+  }
+
+  Future<Uint8List> exportPresentationBundle(NoteDocument document, String title) async {
+    final pdfBytes = await exportPdf(document);
+    final text = exportScript(document);
+    final archive = Archive()
+      ..addFile(ArchiveFile('$title.pdf', pdfBytes.length, pdfBytes))
+      ..addFile(ArchiveFile('$title.txt', text.length, text));
+    return Uint8List.fromList(ZipEncoder().encode(archive));
+  }
+
+  Future<pw.Font?> _presentationFont() async {
+    final paths = [
+      if (Platform.isWindows) '${Platform.environment['WINDIR'] ?? 'C:/Windows'}/Fonts/malgun.ttf',
+      if (Platform.isAndroid) '/system/fonts/Roboto-Regular.ttf',
+      if (Platform.isLinux) '/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf',
+    ];
+    for (final path in paths) {
+      final file = File(path);
+      if (await file.exists()) return pw.Font.ttf(ByteData.sublistView(await file.readAsBytes()));
+    }
+    return null;
+  }
+
+  Future<Uint8List> _exportPdf(List<NotePage> pages, {required bool presentation}) async {
+    final font = presentation ? await _presentationFont() : null;
+    // Text that needs shaping or a font not available on this platform retains
+    // its existing appearance via the standard page-object annotation.
+    final nativeText = <String, List<PageObject>>{
+      if (presentation)
+        for (final page in pages.where((p) => p.source == null))
+          page.id: page.objects.where((object) => object.kind == 'text' && object.rotation.abs() < .001 &&
+            (object.text.codeUnits.every((code) => code == 10 || code >= 32 && code <= 126) ||
+              Platform.isWindows && font != null && object.text.codeUnits.every((code) => code < 127 || code >= 0xac00 && code <= 0xd7a3))).toList(),
+    };
+    final normalized = await pdfs.assemble(pages, (page) => blank(page, text: nativeText[page.id] ?? const [], font: font));
     final writer = PdfAnnotations(normalized), ids = writer.pageIds();
-    if (ids.length != document.pages.length)
+    if (ids.length != pages.length)
       throw const FormatException('내보내기 페이지 수 불일치');
-    for (var i = 0; i < document.pages.length; i++) {
-      final p = document.pages[i], annots = <int>[];
+    for (var i = 0; i < pages.length; i++) {
+      final p = pages[i], annots = <int>[];
       writer.addBackground(ids[i], p);
       for (final s in p.strokes)
         if (s.points.isNotEmpty) annots.add(writer.stroke(s, p.height));
       for (final o in p.objects) {
+        if (nativeText[p.id]?.contains(o) == true) continue;
         int? ap;
         if (o.kind == 'image' && o.asset != null ||
             o.kind == 'text' ||
-            o.kind == 'shape') {
+            o.kind == 'shape' && o.rotation.abs() >= .001) {
           final png = await renderObject(o);
           final image = await decodeImageInBackground(png);
           if (image != null) {
@@ -153,7 +232,7 @@ class TransferService {
       }
       writer.addToPage(ids[i], annots);
     }
-    writer.outlines(document.pages, ids);
+    writer.outlines(pages, ids);
     return writer.finish();
   }
 

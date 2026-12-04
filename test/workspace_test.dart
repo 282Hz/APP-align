@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:align_notes/main.dart';
+import 'package:align_notes/features/document/document_view.dart';
+import 'package:align_notes/features/workspace/reference_window.dart';
 import 'package:align_notes/models/workspace.dart';
 import 'package:align_notes/services/workspace_controller.dart';
 
@@ -77,8 +79,11 @@ void main() {
       await mount(tester, c, const Size(1280, 800));
       expect(find.byTooltip('공유'), findsOneWidget);
       await captureReview(tester, 'document-$left');
-      c.state('bLevel', 2);
+      final manage = find.byTooltip('관리');
+      await tester.ensureVisible(manage);
+      await tester.tap(manage);
       await tester.pumpAndSettle();
+      expect(find.text('문서 관리'), findsOneWidget);
       await captureReview(tester, 'pages-$left');
       expect(tester.takeException(), isNull);
       final before = c.active!.pages.length;
@@ -105,26 +110,116 @@ void main() {
     await captureReview(tester, 'phone-menu');
     expect(tester.takeException(), isNull);
   });
-  testWidgets('dark left-handed document survives phone rotation', (tester) async {
-    final c=fixture(documents:true,left:true,dark:true);
+  testWidgets('dark left-handed document survives phone rotation', (
+    tester,
+  ) async {
+    final c = fixture(documents: true, left: true, dark: true);
     addTearDown(c.dispose);
     addTearDown(tester.view.resetPhysicalSize);
     addTearDown(tester.view.resetDevicePixelRatio);
-    await mount(tester,c,const Size(412,915));
-    await captureReview(tester,'phone-dark-left');
-    final id=c.activeId;
-    tester.view.physicalSize=const Size(915,412);
+    await mount(tester, c, const Size(412, 915));
+    await captureReview(tester, 'phone-dark-left');
+    final id = c.activeId;
+    tester.view.physicalSize = const Size(915, 412);
     await tester.pumpAndSettle();
-    await captureReview(tester,'phone-dark-left-landscape');
-    expect(c.activeId,id);
-    expect(c.leftHand,isTrue);
-    final count=c.active!.pages.length;
-    c.addPage();await tester.pumpAndSettle();
-    expect(c.active!.pages,hasLength(count+1));
-    c.undo();await tester.pumpAndSettle();
-    expect(c.active!.pages,hasLength(count));
-    expect(tester.takeException(),isNull);
+    await captureReview(tester, 'phone-dark-left-landscape');
+    expect(c.activeId, id);
+    expect(c.leftHand, isTrue);
+    final count = c.active!.pages.length;
+    c.addPage();
+    await tester.pumpAndSettle();
+    expect(c.active!.pages, hasLength(count + 1));
+    c.undo();
+    await tester.pumpAndSettle();
+    expect(c.active!.pages, hasLength(count));
+    expect(tester.takeException(), isNull);
   });
+  testWidgets('plus opens choices and reference stays in place across tabs', (
+    tester,
+  ) async {
+    final c = fixture(documents: true, dark: true);
+    final original = c.active!;
+    final other = c.addDocument('Reference Sample');
+    other.pages.add(other.pages.single.duplicate(content: false));
+    c.openDocument(original.id);
+    addTearDown(c.dispose);
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    await mount(tester, c, const Size(412, 915));
+    await tester.tap(find.byTooltip('추가'));
+    await tester.pumpAndSettle();
+    expect(find.byTooltip('새 페이지'), findsOneWidget);
+    expect(find.byType(TextField), findsNothing);
+    expect(original.pages, hasLength(2));
+    await captureReview(tester, 'document-add-actions');
+    await tester.tap(find.byTooltip('참고창'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.widgetWithText(ListTile, 'Reference Sample'));
+    await tester.pumpAndSettle();
+    final title = find.byKey(const Key('reference-title'));
+    final originalLocation = tester.getTopLeft(title);
+    expect(find.byType(ReferenceWindow), findsOneWidget);
+    expect(
+      find.byWidgetPredicate(
+        (widget) => widget is DocumentView && widget.readOnly,
+      ),
+      findsOneWidget,
+    );
+    await captureReview(tester, 'reference-expanded');
+    await tester.tap(find.byTooltip('참고창 최소화'));
+    await tester.pumpAndSettle();
+    expect(tester.getTopLeft(title), originalLocation);
+    await tester.drag(title, const Offset(30, 24));
+    await tester.pumpAndSettle();
+    final movedLocation = tester.getTopLeft(title);
+    expect(movedLocation, isNot(originalLocation));
+    await tester.tap(find.text('Reference Sample').first);
+    await tester.pumpAndSettle();
+    expect(c.activeId, other.id);
+    expect(tester.getTopLeft(title), movedLocation);
+    await captureReview(tester, 'reference-minimized-tab');
+    await tester.tap(find.byTooltip('참고창 복원'));
+    await tester.pumpAndSettle();
+    expect(tester.getTopLeft(title), movedLocation);
+    await tester.tap(find.byTooltip('참고창 닫기'));
+    await tester.pumpAndSettle();
+    expect(find.byType(ReferenceWindow), findsNothing);
+  });
+
+  testWidgets(
+    'reselecting pen opens compact settings and restores tool choices',
+    (tester) async {
+      final c = fixture(documents: true, dark: true);
+      c.setTool(InkTool.hand);
+      addTearDown(c.dispose);
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      await mount(tester, c, const Size(915, 412));
+      final pen = find.byTooltip('펜');
+      await tester.tap(pen);
+      await tester.pumpAndSettle();
+      expect(find.text('밑줄 자동 인식'), findsNothing);
+      await tester.tap(pen);
+      await tester.pumpAndSettle();
+      expect(find.text('밑줄 자동 인식'), findsOneWidget);
+      final panel = find
+          .ancestor(of: find.text('밑줄 자동 인식'), matching: find.byType(Material))
+          .first;
+      expect(tester.getSize(panel).width, lessThan(915 / 2));
+      await captureReview(tester, 'compact-pen-landscape-dark');
+      c.setTool(InkTool.fountain);
+      c.setting('color', 0xff782214);
+      c.setting('width', 4.5);
+      c.setTool(InkTool.highlighter);
+      c.setting('width', 10.0);
+      c.setTool(c.lastTool(InkTool.pen));
+      await tester.pumpAndSettle();
+      expect(c.tool, InkTool.fountain);
+      expect(c.color, 0xff782214);
+      expect(c.width, 4.5);
+    },
+  );
+
   testWidgets('folder creation and navigation are connected', (tester) async {
     final c = WorkspaceController(WorkspaceData());
     addTearDown(c.dispose);

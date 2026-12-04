@@ -20,21 +20,23 @@ const baseColors = <int>[
   0xffb09180,
   0xffffffff,
 ];
+const alignGold = Color(0xfff1e18a);
 const motion = Duration(milliseconds: 220);
 ThemeData alignTheme(bool dark) {
   final scheme = ColorScheme.fromSeed(
-    seedColor: photoYellow,
+    seedColor: alignGold,
     brightness: dark ? Brightness.dark : Brightness.light,
-    primary: dark ? photoYellow : const Color(0xff6e5900),
-    onPrimary: graphite,
-    surface: dark ? const Color(0xff20262c) : Colors.white,
+    primary: dark ? alignGold : const Color(0xff6e5900),
+    onPrimary: dark ? const Color(0xff242424) : Colors.white,
+    surface: dark ? const Color(0xff303030) : const Color(0xfffffdf7),
+    onSurface: dark ? const Color(0xffe5e5e5) : const Color(0xff292721),
   );
   return ThemeData(
     useMaterial3: true,
     colorScheme: scheme,
     scaffoldBackgroundColor: dark
-        ? const Color(0xff151a20)
-        : const Color(0xfffafbfc),
+        ? const Color(0xff242424)
+        : const Color(0xfff6f5f0),
     fontFamilyFallback: const [
       'Malgun Gothic',
       'Noto Sans CJK KR',
@@ -61,7 +63,7 @@ ThemeData alignTheme(bool dark) {
     ),
     inputDecorationTheme: InputDecorationTheme(
       filled: true,
-      fillColor: dark ? const Color(0xff2a323a) : const Color(0xfff2f5f7),
+      fillColor: dark ? const Color(0xff383838) : const Color(0xffefede5),
       border: OutlineInputBorder(
         borderRadius: BorderRadius.circular(12),
         borderSide: BorderSide.none,

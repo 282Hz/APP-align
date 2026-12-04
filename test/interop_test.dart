@@ -69,6 +69,7 @@ void main() {
           bytes = await transfer.exportPdf(doc),
           text = latin1.decode(bytes);
       expect(text, contains('/Subtype /Ink'));
+      expect(text, matches(RegExp(r'/Zotero:Key \([2-9A-NP-Z]{8}\)')));
       expect(text, contains('/Subtype /Highlight'));
       expect(text, contains('/Subtype /Underline'));
       expect(text, contains('/Type /Outlines'));
@@ -101,6 +102,49 @@ void main() {
       await dir.delete(recursive: true);
     }
   });
+  test('PPTX click effects generate matching PDF pages and TXT entries', () async {
+    final dir = await Directory.systemTemp.createTemp('align-click-export-');
+    final store = LocalStore(dir);
+    final pdf = PdfService(store);
+    final c = WorkspaceController(WorkspaceData());
+    try {
+      rx.Pdfrx.cacheDirectoryPath = dir.path;
+      await rx.pdfrxFlutterInitialize();
+      final first = PageObject(text: 'First reveal', x: 20, y: 80);
+      final second = PageObject(text: 'Second reveal', x: 20, y: 130);
+      final slide = NotePage(
+        script: '실제 발표 대본',
+        objects: [PageObject(text: 'Always visible', x: 20, y: 20), first, second],
+        effects: [PageEffect(objectId: first.id, kind: EffectKind.appear),
+          PageEffect(objectId: second.id, kind: EffectKind.fade)],
+      );
+      final pptx = PptxService(store);
+      final bytes = await pptx.export(NoteDocument(title: 'Clicks', pages: [slide]), (_) async => null);
+      final imported = await pptx.import(bytes);
+      expect(imported.single.effects.map((effect) => effect.kind), [EffectKind.appear, EffectKind.fade]);
+      final doc = c.addDocument('Clicks.pptx', pages: imported);
+      final service = TransferService(c, pdf);
+      final out = await rx.PdfDocument.openData(await service.exportPdf(doc));
+      try {
+        expect(out.pages, hasLength(3));
+        final text = [for (final page in out.pages) (await page.loadText())!.fullText];
+        expect(text.first, contains('Always visible'));
+        expect(text.first, isNot(contains('First reveal')));
+        expect(text[1], contains('First reveal'));
+        expect(text[1], isNot(contains('Second reveal')));
+        expect(text.last, contains('Second reveal'));
+        final lines = utf8.decode(service.exportScript(doc));
+        expect(lines, contains('페이지 3 (슬라이드 1, 클릭 2): 실제 발표 대본'));
+      } finally {
+        await out.dispose();
+      }
+    } finally {
+      await pdf.dispose();
+      c.dispose();
+      await dir.delete(recursive: true);
+    }
+  });
+
   test('images import and export after rotation with live service state',()async {
     final dir=await Directory.systemTemp.createTemp('align-image-');
     final store=LocalStore(dir), c=WorkspaceController(WorkspaceData());

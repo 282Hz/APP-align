@@ -5,9 +5,10 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 Future<void> testExecutable(FutureOr<void> Function() main) async {
   TestWidgetsFlutterBinding.ensureInitialized();
-  if(Platform.isWindows){
+  final reviewFont = Platform.environment['UI_REVIEW_FONT'];
+  if(Platform.isWindows || reviewFont != null){
     final windows=Platform.environment['WINDIR']??r'C:\Windows';
-    final file=File('$windows/Fonts/malgun.ttf');
+    final file=File(reviewFont ?? '$windows/Fonts/malgun.ttf');
     if(await file.exists()){
       final bytes=await file.readAsBytes();
       // Match Timote's review harness: load the actual icon assets and replace

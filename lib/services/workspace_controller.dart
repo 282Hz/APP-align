@@ -80,7 +80,37 @@ class WorkspaceController extends ChangeNotifier {
     final doc=data.documents[id??activeId];if(doc==null)return;
     (session['pages']??=<String,dynamic>{})[doc.id]=index.clamp(0,doc.pages.length-1);changed();
   }
-  void setTool(InkTool value) {settings['tool']=value.name;changed();}
+  static const penTools = [
+    InkTool.pen, InkTool.fountain, InkTool.pencil, InkTool.brush, InkTool.crayon,
+  ];
+  static const selectionTools = [InkTool.lasso, InkTool.rectangleSelect];
+
+  InkTool toolGroup(InkTool value) {
+    if (penTools.contains(value)) return InkTool.pen;
+    if (selectionTools.contains(value)) return InkTool.lasso;
+    return value == InkTool.underline ? InkTool.highlighter : value;
+  }
+
+  InkTool lastTool(InkTool group) {
+    final name = (settings['toolOptions'] as Map?)?[group.name]?['tool'];
+    return InkTool.values.where((value) => value.name == name &&
+        toolGroup(value) == group && value != InkTool.underline).firstOrNull ?? group;
+  }
+
+  void setTool(InkTool value) {
+    if (tool == value) return;
+    final group = toolGroup(value);
+    final previous = toolGroup(tool);
+    final options = settings['toolOptions'] ??= <String, dynamic>{};
+    options[previous.name] = {'tool': tool.name, 'color': color, 'width': width};
+    if (previous != group) {
+      final last = options[group.name] as Map?;
+      settings['color'] = last?['color'] ?? (group == InkTool.highlighter ? 0xfff2d34f : 0xff29333d);
+      settings['width'] = last?['width'] ?? (group == InkTool.highlighter ? 12.0 : 2.2);
+    }
+    settings['tool'] = value.name;
+    changed();
+  }
   List<ToolPreset> get presets=>(settings['presets'] as List? ?? []).map((v)=>ToolPreset.fromJson(Map<String,dynamic>.from(v))).toList();
   void rememberTool() {
     final p=ToolPreset(tool,color,width),all=presets;
@@ -97,7 +127,7 @@ class WorkspaceController extends ChangeNotifier {
     if(found==null){p.favorite=true;all.insert(0,p);}else{found.favorite=!found.favorite;}
     settings['presets']=all.map((v)=>v.toJson()).toList();changed();
   }
-  void usePreset(ToolPreset p){settings.addAll({'tool':p.tool.name,'color':p.color,'width':p.width});changed();}
+  void usePreset(ToolPreset p){setTool(p.tool);settings.addAll({'tool':p.tool.name,'color':p.color,'width':p.width});changed();}
   void openDocument(String id) {
     if(!data.documents.containsKey(id))return;
     final list=tabs;
@@ -192,16 +222,47 @@ class WorkspaceController extends ChangeNotifier {
     final p=pageId==null?d.pages[pageIndex(d.id)]:d.pages.where((p)=>p.id==pageId).firstOrNull;
     if(p==null)return;checkpoint(d.id);change(p);changed();
   }
-  void addPage(){final doc=active;if(doc==null||locked)return;checkpoint();final i=pageIndex();
-    doc.pages.insert(i+1,doc.pages[i].duplicate(content:false));setPage(i+1);}
+  void addPage({Size? size}) {
+    final doc = active;
+    if (doc == null || locked) return;
+    final index = pageIndex();
+    final page = doc.pages[index].duplicate(content: false);
+    if (size != null) {
+      page.width = size.width;
+      page.height = size.height;
+      page.quarterTurns = 0;
+    }
+    checkpoint();
+    doc.pages.insert(index + 1, page);
+    setPage(index + 1);
+  }
+
+  bool replacePageOrder(String documentId, List<NotePage> original, List<NotePage> ordered) {
+    final document = data.documents[documentId];
+    if (locked || document == null || document.pages.length != original.length ||
+        !List.generate(original.length, (i) => identical(document.pages[i], original[i])).every((match) => match)) {
+      return false;
+    }
+    final currentId = document.pages[pageIndex(documentId)].id;
+    checkpoint(documentId);
+    document.pages = List.of(ordered);
+    setPage(ordered.indexWhere((page) => page.id == currentId), documentId);
+    return true;
+  }
+
   void duplicatePages(Set<String> ids){final doc=active;if(doc==null||locked)return;checkpoint();
     for(var i=doc.pages.length-1;i>=0;i--)if(ids.contains(doc.pages[i].id))doc.pages.insert(i+1,doc.pages[i].duplicate());changed();}
   void deletePages(Set<String> ids){final doc=active;if(doc==null||locked)return;checkpoint();
     doc.pages.removeWhere((p)=>ids.contains(p.id));if(doc.pages.isEmpty)doc.pages.add(NotePage());setPage(pageIndex());changed();}
   void reorderPages(List<String> ids,int index) {
-    final d=active;if(d==null||locked)return;checkpoint();final moving=d.pages.where((p)=>ids.contains(p.id)).toList();
-    final before=d.pages.take(index).where((p)=>ids.contains(p.id)).length;
-    d.pages.removeWhere((p)=>ids.contains(p.id));d.pages.insertAll((index-before).clamp(0,d.pages.length),moving);changed();
+    final d=active;if(d==null||locked)return;
+    final original = List<NotePage>.of(d.pages);
+    final moving = original.where((p)=>ids.contains(p.id)).toList();
+    if (moving.isEmpty) return;
+    final before = original.take(index).where((p)=>ids.contains(p.id)).length;
+    final ordered = original.where((p)=>!ids.contains(p.id)).toList();
+    ordered.insertAll((index-before).clamp(0,ordered.length),moving);
+    replacePageOrder(d.id, original, ordered);
   }
   @override void dispose(){_disposed=true;_saveTimer?.cancel();super.dispose();}
 }

@@ -16,6 +16,7 @@ class DocumentView extends StatefulWidget {
   final String documentId;
   final void Function(double)? onScroll;
   final VoidCallback? onWriting;
+  final bool readOnly;
   const DocumentView({
     super.key,
     required this.controller,
@@ -23,6 +24,7 @@ class DocumentView extends StatefulWidget {
     this.pdf,
     this.onScroll,
     this.onWriting,
+    this.readOnly = false,
   });
   @override
   State<DocumentView> createState() => _DocumentViewState();
@@ -38,14 +40,26 @@ class _DocumentViewState extends State<DocumentView> {
   int? _focusNonce;
   double _pull = 0;
   bool _touch = false;
+  int _referencePage = 0;
+  double _layoutWidth = 0;
+  double? _zoomStart;
+  _DoubleTouchZoom? _zoomRecognizer;
+  int? _firstFinger, _writingPen;
+  Offset? _touchDown, _lastTap;
+  Duration? _lastTapAt, _touchDownAt;
+  bool _touchMoved = false;
+  Offset? _zoomScene;
+  String get _scrollKey => widget.readOnly ? 'referenceScroll' : 'scroll';
+  String get _zoomKey => widget.readOnly ? 'referenceZoom' : 'zoom';
+
   @override
   void initState() {
     super.initState();
-    final positions = c.session['scroll'] as Map?;
+    final positions = c.session[_scrollKey] as Map?;
     final saved = number(positions?[widget.documentId]);
     scroll = ScrollController(initialScrollOffset: saved)..addListener(_scroll);
     final savedTransform =
-        (c.session['zoom'] as Map?)?[widget.documentId] as List?;
+        (c.session[_zoomKey] as Map?)?[widget.documentId] as List?;
     if (savedTransform?.length == 16)
       transform.value = Matrix4.fromList(
         savedTransform!.map((v) => (v as num).toDouble()).toList(),
@@ -59,7 +73,7 @@ class _DocumentViewState extends State<DocumentView> {
     widget.onScroll?.call(offset - _previous);
     _previous = offset;
     final doc = c.data.documents[widget.documentId];
-    if (doc != null && c.activeId == widget.documentId) {
+    if (doc != null && (widget.readOnly || c.activeId == widget.documentId)) {
       var top = 0.0, index = 0;
       for (var i = 0; i < doc.pages.length; i++) {
         final h =
@@ -74,12 +88,15 @@ class _DocumentViewState extends State<DocumentView> {
         top += h;
         index = i;
       }
-      if (index != c.pageIndex(widget.documentId)) {
+      if (widget.readOnly) {
+        if (_referencePage != index && mounted)
+          setState(() => _referencePage = index);
+      } else if (index != c.pageIndex(widget.documentId)) {
         _requested = index;
         c.setPage(index, widget.documentId);
       }
     }
-    (c.session['scroll'] ??= <String, dynamic>{})[widget.documentId] = offset;
+    (c.session[_scrollKey] ??= <String, dynamic>{})[widget.documentId] = offset;
     saveTimer?.cancel();
     saveTimer = Timer(const Duration(milliseconds: 400), () {
       if (mounted) c.changed();
@@ -108,7 +125,7 @@ class _DocumentViewState extends State<DocumentView> {
   Widget build(BuildContext context) {
     final doc = c.data.documents[widget.documentId]!;
     final index = c.pageIndex(widget.documentId);
-    if (_requested != index) {
+    if (!widget.readOnly && _requested != index) {
       _requested = index;
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (scroll.hasClients)
@@ -122,159 +139,262 @@ class _DocumentViewState extends State<DocumentView> {
     return LayoutBuilder(
       builder: (context, box) {
         final margin = box.maxWidth < 500 ? 16.0 : 72.0;
-        renderWidth = math.max(100, math.min(950, box.maxWidth - margin));
-        final hit=c.session['focusHit'] as Map?;
-      if(hit!=null&&hit['doc']==widget.documentId&&hit['nonce']!=_focusNonce){
-        _focusNonce=hit['nonce'] as int;
-        final target=doc.pages.indexWhere((p)=>p.id==hit['page']);
-        if(target>=0)WidgetsBinding.instance.addPostFrameCallback((_){if(scroll.hasClients)scroll.animateTo((pageOffset(target)+(hit['rect'][1] as num)*renderWidth/doc.pages[target].width-box.maxHeight*.25).clamp(0,scroll.position.maxScrollExtent),duration:const Duration(milliseconds:260),curve:Curves.easeOutCubic);});
-      }
-      return Listener(
-          onPointerDown: (e) => _touch = e.kind == PointerDeviceKind.touch,
-          onPointerUp: (_) {
-            if (_pull > 105 && !c.locked) {
-              c.activate(widget.documentId);
-              c.setPage(doc.pages.length - 1);
-              c.addPage();
-            }
-            if (_pull != 0) setState(() => _pull = 0);
-          },
-          child: NotificationListener<ScrollNotification>(
-            onNotification: (n) {
-              if (n is ScrollUpdateNotification &&
-                  _touch &&
-                  n.metrics.pixels > n.metrics.maxScrollExtent &&
-                  !c.locked)
-                setState(
-                  () => _pull = n.metrics.pixels - n.metrics.maxScrollExtent,
+        renderWidth = math.max(1, math.min(950, box.maxWidth - margin));
+        if (_layoutWidth != renderWidth) {
+          final oldWidth = _layoutWidth;
+          _layoutWidth = renderWidth;
+          if (oldWidth > 0 && scroll.hasClients) {
+            final current = widget.readOnly ? _referencePage : index;
+            final offset = scroll.offset;
+            final nextTop = pageOffset(current);
+            final oldTop =
+                (nextTop - current * 24) * oldWidth / renderWidth +
+                current * 24;
+            final next = nextTop + (offset - oldTop) * renderWidth / oldWidth;
+            WidgetsBinding.instance.addPostFrameCallback((_) {
+              if (scroll.hasClients)
+                scroll.jumpTo(next.clamp(0, scroll.position.maxScrollExtent));
+            });
+          }
+        }
+        final hit = c.session['focusHit'] as Map?;
+        if (!widget.readOnly &&
+            hit != null &&
+            hit['doc'] == widget.documentId &&
+            hit['nonce'] != _focusNonce) {
+          _focusNonce = hit['nonce'] as int;
+          final target = doc.pages.indexWhere((p) => p.id == hit['page']);
+          if (target >= 0)
+            WidgetsBinding.instance.addPostFrameCallback((_) {
+              if (scroll.hasClients)
+                scroll.animateTo(
+                  (pageOffset(target) +
+                          (hit['rect'][1] as num) *
+                              renderWidth /
+                              doc.pages[target].width -
+                          box.maxHeight * .25)
+                      .clamp(0, scroll.position.maxScrollExtent),
+                  duration: const Duration(milliseconds: 260),
+                  curve: Curves.easeOutCubic,
                 );
-              if (n is OverscrollNotification &&
-                  _touch &&
-                  n.overscroll > 0 &&
-                  n.metrics.extentAfter == 0 &&
-                  !c.locked)
-                setState(() => _pull += n.overscroll);
-              return false;
+            });
+        }
+        return RawGestureDetector(
+          key: ValueKey(
+            widget.readOnly
+                ? 'reference-document-viewport'
+                : 'document-viewport',
+          ),
+          gestures: <Type, GestureRecognizerFactory>{
+            _DoubleTouchZoom:
+                GestureRecognizerFactoryWithHandlers<_DoubleTouchZoom>(
+                  _DoubleTouchZoom.new,
+                  (recognizer) {
+                    _zoomRecognizer = recognizer;
+                    recognizer
+                      ..anchorFor = (event) {
+                        if (_writingPen != null) return null;
+                        final previous = _lastTapAt;
+                        if (previous == null ||
+                            event.timeStamp - previous >= kDoubleTapTimeout ||
+                            (_lastTap! - event.localPosition).distance >= 32)
+                          return null;
+                        return _lastTap;
+                      }
+                      ..onUpdate = (anchor, distance) {
+                        _dragZoom(anchor, distance, box.biggest);
+                      }
+                      ..onEnd = () {
+                        _zoomStart = null;
+                        _zoomScene = null;
+                        _saveZoom();
+                      };
+                  },
+                ),
+          },
+          child: Listener(
+            onPointerDown: _pointerDown,
+            onPointerMove: (event) {
+              if (_firstFinger == event.pointer &&
+                  (event.localPosition - _touchDown!).distance > 5)
+                _touchMoved = true;
+              _zoomRecognizer?.consider(event);
             },
-            child: InteractiveViewer(
-              transformationController: transform,
-              panEnabled: c.tool == InkTool.hand,
-              scaleEnabled: true,
-              minScale: 1,
-              maxScale: 5,
-              onInteractionEnd: (_) {
-                (c.session['zoom'] ??= <String, dynamic>{})[widget.documentId] =
-                    transform.value.storage.toList();
-                c.changed();
+            onPointerCancel: (event) {
+              _releasePen(event);
+              _finishTap(event, cancelled: true);
+            },
+            onPointerUp: (event) {
+              _releasePen(event);
+              _finishTap(event);
+              if (!widget.readOnly && _pull > 105 && !c.locked) {
+                c.activate(widget.documentId);
+                c.setPage(doc.pages.length - 1);
+                c.addPage();
+              }
+              if (_pull != 0) setState(() => _pull = 0);
+            },
+            child: NotificationListener<ScrollNotification>(
+              onNotification: (n) {
+                if (widget.readOnly || _zoomStart != null) return false;
+                if (n is ScrollUpdateNotification &&
+                    _touch &&
+                    n.metrics.pixels > n.metrics.maxScrollExtent &&
+                    !c.locked)
+                  setState(
+                    () => _pull = n.metrics.pixels - n.metrics.maxScrollExtent,
+                  );
+                if (n is OverscrollNotification &&
+                    _touch &&
+                    n.overscroll > 0 &&
+                    n.metrics.extentAfter == 0 &&
+                    !c.locked)
+                  setState(() => _pull += n.overscroll);
+                return false;
               },
-              child: Stack(
-                children: [
-                  ScrollConfiguration(
-                    behavior: const _DocumentScrollBehavior(),
-                    child: ListView.builder(
-                      controller: scroll,
-                      physics: const BouncingScrollPhysics(
-                        parent: AlwaysScrollableScrollPhysics(),
+              child: InteractiveViewer(
+                transformationController: transform,
+                panEnabled:
+                    _writingPen == null &&
+                    (widget.readOnly ||
+                        c.tool == InkTool.hand ||
+                        c.settings['palmRejection'] != false &&
+                            transform.value.getMaxScaleOnAxis() > 1),
+                scaleEnabled: _writingPen == null,
+                minScale: 1,
+                maxScale: 5,
+                onInteractionEnd: (_) => _saveZoom(),
+                child: Stack(
+                  children: [
+                    ScrollConfiguration(
+                      behavior: _DocumentScrollBehavior(
+                        penDown: _writingPen != null,
                       ),
-                      padding: const EdgeInsets.only(top: 24, bottom: 180),
-                      cacheExtent: 500,
-                      itemCount: doc.pages.length,
-                      itemBuilder: (context, i) {
-                        final p = doc.pages[i];
-                        return Align(
-                          alignment: Alignment.topCenter,
-                          child: Padding(
-                            padding: const EdgeInsets.only(bottom: 24),
-                            child: SizedBox(
-                              width: renderWidth,
-                              child: AspectRatio(
-                                aspectRatio: p.displayWidth / p.displayHeight,
-                                child: DecoratedBox(
-                                  decoration: BoxDecoration(
-                                    color: Colors.white,
-                                    boxShadow: [
-                                      BoxShadow(
-                                        color: Colors.black.withValues(
-                                          alpha: .07,
+                      child: ListView.builder(
+                        controller: scroll,
+                        physics: const BouncingScrollPhysics(
+                          parent: AlwaysScrollableScrollPhysics(),
+                        ),
+                        padding: EdgeInsets.only(
+                          top: widget.readOnly ? 8 : 16,
+                          bottom: widget.readOnly ? 36 : 60,
+                        ),
+                        cacheExtent: 500,
+                        itemCount: doc.pages.length,
+                        itemBuilder: (context, i) {
+                          final p = doc.pages[i];
+                          return Align(
+                            alignment: Alignment.topCenter,
+                            child: Padding(
+                              padding: const EdgeInsets.only(bottom: 24),
+                              child: SizedBox(
+                                width: renderWidth,
+                                child: AspectRatio(
+                                  aspectRatio: p.displayWidth / p.displayHeight,
+                                  child: DecoratedBox(
+                                    decoration: BoxDecoration(
+                                      color: Colors.white,
+                                    ),
+                                    child: ColorFiltered(
+                                      colorFilter:
+                                          !widget.readOnly &&
+                                              c.settings['night'] == true
+                                          ? const ColorFilter.matrix([
+                                              -1,
+                                              0,
+                                              0,
+                                              0,
+                                              275,
+                                              0,
+                                              -1,
+                                              0,
+                                              0,
+                                              280,
+                                              0,
+                                              0,
+                                              -1,
+                                              0,
+                                              285,
+                                              0,
+                                              0,
+                                              0,
+                                              1,
+                                              0,
+                                            ])
+                                          : const ColorFilter.mode(
+                                              Colors.transparent,
+                                              BlendMode.dst,
+                                            ),
+                                      child: RotatedBox(
+                                        quarterTurns: p.quarterTurns,
+                                        child: PageSurface(
+                                          key: ValueKey(p.id),
+                                          controller: c,
+                                          documentId: doc.id,
+                                          pageId: p.id,
+                                          pdf: widget.pdf,
+                                          onWriting: widget.onWriting,
+                                          readOnly: widget.readOnly,
                                         ),
-                                        blurRadius: 12,
-                                        offset: const Offset(0, 4),
-                                      ),
-                                    ],
-                                  ),
-                                  child: ColorFiltered(
-                                    colorFilter: c.settings['night'] == true
-                                        ? const ColorFilter.matrix([
-                                            -1,
-                                            0,
-                                            0,
-                                            0,
-                                            275,
-                                            0,
-                                            -1,
-                                            0,
-                                            0,
-                                            280,
-                                            0,
-                                            0,
-                                            -1,
-                                            0,
-                                            285,
-                                            0,
-                                            0,
-                                            0,
-                                            1,
-                                            0,
-                                          ])
-                                        : const ColorFilter.mode(
-                                            Colors.transparent,
-                                            BlendMode.dst,
-                                          ),
-                                    child: RotatedBox(
-                                      quarterTurns: p.quarterTurns,
-                                      child: PageSurface(
-                                        key: ValueKey(p.id),
-                                        controller: c,
-                                        documentId: doc.id,
-                                        pageId: p.id,
-                                        pdf: widget.pdf,
-                                        onWriting: widget.onWriting,
                                       ),
                                     ),
                                   ),
                                 ),
                               ),
                             ),
-                          ),
-                        );
-                      },
+                          );
+                        },
+                      ),
                     ),
-                  ),
-                  if (_pull > 20)
-                    Positioned(
-                      bottom: 100,
-                      left: box.maxWidth * .25,
-                      width: box.maxWidth * .5,
-                      child: Opacity(
-                        opacity: (_pull / 105).clamp(.2, 1),
-                        child: Container(
-                          height: 80,
-                          decoration: BoxDecoration(
-                            border: Border.all(
-                              color: _pull > 105
-                                  ? const Color(0xffb39a1c)
-                                  : Colors.blueGrey,
+                    if (widget.readOnly)
+                      Positioned(
+                        bottom: 5,
+                        right: 34,
+                        child: IgnorePointer(
+                          child: Material(
+                            color: Theme.of(context).colorScheme.surface,
+                            borderRadius: BorderRadius.circular(5),
+                            child: Padding(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 6,
+                                vertical: 2,
+                              ),
+                              child: Text(
+                                '${_referencePage + 1} / ${doc.pages.length}',
+                                style: const TextStyle(fontSize: 10),
+                              ),
                             ),
-                            borderRadius: BorderRadius.circular(6),
-                          ),
-                          child: Icon(
-                            _pull > 105 ? Icons.add_circle_outline : Icons.add,
-                            color: Colors.blueGrey,
                           ),
                         ),
                       ),
-                    ),
-                ],
+                    if (_pull > 20)
+                      Positioned(
+                        bottom: 100,
+                        left: box.maxWidth * .25,
+                        width: box.maxWidth * .5,
+                        child: Opacity(
+                          opacity: (_pull / 105).clamp(.2, 1),
+                          child: Container(
+                            height: 80,
+                            decoration: BoxDecoration(
+                              border: Border.all(
+                                color: _pull > 105
+                                    ? const Color(0xffb39a1c)
+                                    : Colors.blueGrey,
+                              ),
+                              borderRadius: BorderRadius.circular(6),
+                            ),
+                            child: Icon(
+                              _pull > 105
+                                  ? Icons.add_circle_outline
+                                  : Icons.add,
+                              color: Colors.blueGrey,
+                            ),
+                          ),
+                        ),
+                      ),
+                  ],
+                ),
               ),
             ),
           ),
@@ -282,13 +402,149 @@ class _DocumentViewState extends State<DocumentView> {
       },
     );
   }
+
+  void _pointerDown(PointerDownEvent event) {
+    if (!widget.readOnly &&
+        !c.locked &&
+        c.tool != InkTool.hand &&
+        _writingPen == null &&
+        (event.kind == PointerDeviceKind.stylus ||
+            event.kind == PointerDeviceKind.invertedStylus)) {
+      setState(() => _writingPen = event.pointer);
+      _lastTap = null;
+      _lastTapAt = null;
+    }
+    _touch = event.kind == PointerDeviceKind.touch;
+    if (_writingPen != null) return;
+    if (!_touch) return;
+    if (_firstFinger != null) {
+      _touchMoved = true;
+      _lastTap = null;
+      _lastTapAt = null;
+      return;
+    }
+    _firstFinger = event.pointer;
+    _touchDown = event.localPosition;
+    _touchDownAt = event.timeStamp;
+    _touchMoved = false;
+  }
+
+  void _releasePen(PointerEvent event) {
+    if (event.pointer == _writingPen) setState(() => _writingPen = null);
+  }
+
+  void _finishTap(PointerEvent event, {bool cancelled = false}) {
+    if (_firstFinger != event.pointer) return;
+    final tap =
+        !cancelled &&
+        !_touchMoved &&
+        event.timeStamp - _touchDownAt! < kDoubleTapTimeout;
+    _lastTap = tap ? _touchDown : null;
+    _lastTapAt = tap ? event.timeStamp : null;
+    _firstFinger = null;
+  }
+
+  void _dragZoom(Offset anchor, double distance, Size viewport) {
+    final start = _zoomStart ??= transform.value.getMaxScaleOnAxis();
+    final scene = _zoomScene ??= transform.toScene(anchor);
+    final scale = (start * math.exp(distance / 165)).clamp(1.0, 5.0);
+    transform.value = Matrix4.identity()
+      ..translateByDouble(
+        (anchor.dx - scene.dx * scale).clamp(viewport.width * (1 - scale), 0.0),
+        (anchor.dy - scene.dy * scale).clamp(
+          viewport.height * (1 - scale),
+          0.0,
+        ),
+        0,
+        1,
+      )
+      ..scaleByDouble(scale, scale, 1, 1);
+  }
+
+  void _saveZoom() {
+    (c.session[_zoomKey] ??= <String, dynamic>{})[widget.documentId] = transform
+        .value
+        .storage
+        .toList();
+    if (mounted) c.changed();
+  }
 }
 
 class _DocumentScrollBehavior extends MaterialScrollBehavior {
-  const _DocumentScrollBehavior();
+  const _DocumentScrollBehavior({required this.penDown});
+  final bool penDown;
   @override
-  Set<PointerDeviceKind> get dragDevices => {
-    PointerDeviceKind.touch,
-    PointerDeviceKind.trackpad,
-  };
+  Set<PointerDeviceKind> get dragDevices => penDown
+      ? const {}
+      : {PointerDeviceKind.touch, PointerDeviceKind.trackpad};
+}
+
+class _DoubleTouchZoom extends OneSequenceGestureRecognizer {
+  _DoubleTouchZoom() : super(supportedDevices: {PointerDeviceKind.touch});
+
+  Offset? Function(PointerDownEvent event)? anchorFor;
+  void Function(Offset anchor, double distance)? onUpdate;
+  VoidCallback? onEnd;
+  int? _pointer;
+  Offset? _anchor;
+  late Offset _down;
+  bool _dragging = false;
+
+  @override
+  void addAllowedPointer(PointerDownEvent event) {
+    if (_pointer != null) {
+      if (!_dragging) resolve(GestureDisposition.rejected);
+      return;
+    }
+    _anchor = anchorFor?.call(event);
+    if (_anchor == null) return;
+    _pointer = event.pointer;
+    _down = event.localPosition;
+    startTrackingPointer(event.pointer, event.transform);
+  }
+
+  void consider(PointerMoveEvent event) {
+    if (event.pointer != _pointer) return;
+    final delta = event.localPosition - _down;
+    if (!_dragging && delta.distance > 5) {
+      if (delta.dy.abs() < delta.dx.abs()) {
+        resolve(GestureDisposition.rejected);
+        return;
+      }
+      _dragging = true;
+      resolve(GestureDisposition.accepted);
+    }
+    if (_dragging) onUpdate?.call(_anchor!, delta.dy);
+  }
+
+  @override
+  void handleEvent(PointerEvent event) {
+    if (event.pointer != _pointer) return;
+    if (event is PointerUpEvent || event is PointerCancelEvent) {
+      if (_dragging) {
+        onEnd?.call();
+        _finish(event.pointer);
+      } else {
+        resolve(GestureDisposition.rejected);
+      }
+    }
+  }
+
+  void _finish(int pointer) {
+    stopTrackingPointer(pointer);
+    _pointer = null;
+    _dragging = false;
+  }
+
+  @override
+  void rejectGesture(int pointer) {
+    if (pointer == _pointer) _finish(pointer);
+    super.rejectGesture(pointer);
+  }
+
+  @override
+  void didStopTrackingLastPointer(int pointer) {}
+
+  @override
+  String get debugDescription => 'double-touch zoom';
 }

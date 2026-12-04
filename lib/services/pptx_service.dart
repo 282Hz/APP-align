@@ -121,7 +121,11 @@ class PptxService {
       final relDoc=xml('$parent/_rels/$filename.rels');
       final rels={for(final e in relDoc?.descendants.whereType<XmlElement>().where((e)=>e.name.local=='Relationship')??<XmlElement>[])
         if(e.getAttribute('TargetMode')!='External')e.getAttribute('Id')!:e.getAttribute('Target')!};
+      final objectIds = <String, String>{};
       for(final element in slide.descendants.whereType<XmlElement>().where((e)=>e.name.local=='sp'||e.name.local=='pic')) {
+        final shapeId = element.descendants.whereType<XmlElement>()
+            .where((e) => e.name.local == 'cNvPr').firstOrNull?.getAttribute('id');
+        final before = page.objects.length;
         final xfrm=element.descendants.whereType<XmlElement>().where((e)=>e.name.local=='xfrm').firstOrNull;
         final off=xfrm?.childElements.where((e)=>e.name.local=='off').firstOrNull,ext=xfrm?.childElements.where((e)=>e.name.local=='ext').firstOrNull;
         double attr(XmlElement? e,String a,double fallback)=>(double.tryParse(e?.getAttribute(a)??'')??fallback)/12700;
@@ -173,13 +177,57 @@ class PptxService {
             fontSize:(double.tryParse(run?.getAttribute('sz')??'')??1800)/100*inheritedScale,color:0xff000000|(int.tryParse(color?.getAttribute('val')??'29333D',radix:16)??0x29333d),
             rotation:rotation));
         }
+        if (shapeId != null && page.objects.length > before) objectIds[shapeId] = page.objects.last.id;
       }
+      page.effects.addAll(_readEffects(slide, objectIds));
       final notes=rels.values.where((v)=>v.contains('notesSlide')).firstOrNull;
       if(notes!=null){final n=xml(normalizePart(parent,notes));page.script=n?.descendants.whereType<XmlElement>().where((e)=>e.name.local=='t').map((e)=>e.innerText).join('\n')??'';}
       pages.add(page);
     }
     if(pages.isEmpty)throw const FormatException('PPTX 슬라이드 없음');return pages;
   }
+  Iterable<PageEffect> _readEffects(XmlDocument slide, Map<String, String> objectIds) sync* {
+    final timing = slide.descendants.whereType<XmlElement>().where((e) => e.name.local == 'timing').firstOrNull;
+    if (timing == null) return;
+    for (final node in timing.descendants.whereType<XmlElement>()) {
+      if (node.name.local != 'cTn') continue;
+      final type = node.getAttribute('nodeType');
+      if (type != 'clickEffect' && type != 'withEffect' && type != 'afterEffect') continue;
+      final preset = node.getAttribute('presetClass');
+      final presetId = node.getAttribute('presetID');
+      for (final action in node.descendants.whereType<XmlElement>()) {
+        final actionType = action.name.local;
+        if (!['set', 'animEffect', 'animMotion'].contains(actionType)) continue;
+        final owner = action.ancestors.whereType<XmlElement>().where((ancestor) {
+          final kind = ancestor.getAttribute('nodeType');
+          return kind == 'clickEffect' || kind == 'withEffect' || kind == 'afterEffect';
+        }).firstOrNull;
+        if (owner != node) continue;
+        final target = action.descendants.whereType<XmlElement>()
+          .where((e) => e.name.local == 'spTgt').firstOrNull?.getAttribute('spid');
+        final id = objectIds[target];
+        if (id == null) continue;
+        final values = action.descendants.whereType<XmlElement>();
+        final visibility = values.any((e) => e.name.local == 'attrName' && e.innerText == 'style.visibility');
+        final hidden = values.any((e) => e.name.local == 'strVal' && e.getAttribute('val') == 'hidden');
+        final kind = switch (actionType) {
+          'set' when visibility => hidden ? EffectKind.disappear : EffectKind.appear,
+          'animEffect' when action.getAttribute('filter') == 'fade' =>
+            action.getAttribute('transition') == 'out' ? EffectKind.disappear : EffectKind.fade,
+          'animMotion' => EffectKind.move,
+          _ when preset == 'entr' && presetId == '1' => EffectKind.appear,
+          _ when preset == 'exit' && presetId == '1' => EffectKind.disappear,
+          _ => null,
+        };
+        if (kind != null) {
+          yield PageEffect(objectId: id, kind: kind, automatic: type != 'clickEffect');
+          // One supported appearance per object in this PowerPoint effect node.
+          break;
+        }
+      }
+    }
+  }
+
 }
 String normalizePart(String parent,String target) {
   final parts=<String>[];

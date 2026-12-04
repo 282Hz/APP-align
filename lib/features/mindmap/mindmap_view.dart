@@ -82,7 +82,7 @@ class _MindmapViewState extends State<MindmapView> with SingleTickerProviderStat
         FilledButton.icon(onPressed:()=>folderEditor(context,c),icon:const Icon(Icons.add),label:const Text('폴더 만들기')),
         const SizedBox(height:8),Text('by 282Hz',style:TextStyle(fontSize:10,color:Theme.of(context).colorScheme.onSurfaceVariant))])),
       Positioned(right:16,top:12,child:Text(free?'자유 탐색':'',style:Theme.of(context).textTheme.labelSmall)),
-      Positioned(right:16,bottom:110,child:ToolButton(label:'전체 보기',icon:Icons.center_focus_weak,onTap:(){
+      Positioned(left:c.leftHand?16:null,right:c.leftHand?null:16,bottom:134,child:ToolButton(label:'전체 보기',icon:Icons.center_focus_weak,onTap:(){
         c.state('freeExplore',true);if(c.data.nodes.isEmpty)return;
         final minX=c.data.nodes.map((n)=>n.x-n.size).reduce(math.min),maxX=c.data.nodes.map((n)=>n.x+n.size).reduce(math.max);
         final minY=c.data.nodes.map((n)=>n.y-n.size).reduce(math.min),maxY=c.data.nodes.map((n)=>n.y+n.size).reduce(math.max);
@@ -134,51 +134,124 @@ class _MapNodeState extends State<_MapNode> {
       onLongPressStart:(_){last=Offset.zero;moved=0;widget.onStart();},
       onLongPressMoveUpdate:(d){final delta=(d.offsetFromOrigin-last)/widget.scale();last=d.offsetFromOrigin;moved+=delta.distance;widget.onMove(delta);},
       onLongPressEnd:(_)=>widget.onEnd(moved>8),child:SizedBox(width:n.size,height:n.size+52,child:Column(children:[
-        Container(width:n.size,height:n.size,decoration:BoxDecoration(border:widget.selected?Border.all(color:photoYellow,width:1.5):null,borderRadius:BorderRadius.circular(12)),
-          child:Transform.rotate(angle:n.rotation,child:CustomPaint(painter:NodePainter(n.shape,Color(n.color),file:!n.isFolder)))),
+        SizedBox.square(dimension:n.size, child:Transform.rotate(angle:n.rotation,
+          child:CustomPaint(painter:NodePainter(n.shape,Color(n.color),file:!n.isFolder,selected:widget.selected)))),
         const SizedBox(height:6),SizedBox(width:n.size+20,child:Text(n.name,textAlign:TextAlign.center,maxLines:2,overflow:TextOverflow.ellipsis,style:const TextStyle(fontSize:12,height:1.3)))
       ]))));
   }
 }
 class NodePainter extends CustomPainter {
-  final NodeShape shape;final Color color;final bool file;
-  NodePainter(this.shape,this.color,{this.file=false});
-  @override void paint(Canvas canvas,Size size) {
-    final r=Offset.zero&size,p=Paint()..color=color,center=r.center;
-    if(file){canvas.drawRRect(RRect.fromRectAndRadius(r.deflate(10),const Radius.circular(8)),p);
-      final ink=Paint()..color=graphite.withValues(alpha:.4)..strokeWidth=2;
-      for(var i=0;i<3;i++)canvas.drawLine(Offset(22,30+i*9.0),Offset(size.width-22,30+i*9.0),ink);return;}
-    switch(shape){
+  final NodeShape shape;
+  final Color color;
+  final bool file, selected;
+  NodePainter(this.shape, this.color, {this.file = false, this.selected = false});
+
+  static Path outline(NodeShape shape, Size size, {required bool file}) {
+    final rect = Offset.zero & size;
+    final path = Path();
+    if (file) {
+      return path..addRRect(RRect.fromRectAndRadius(rect.deflate(size.width * .14), Radius.circular(size.width * .10)));
+    }
+    switch (shape) {
       case NodeShape.folder:
-        final path=Path()..moveTo(5,20)..quadraticBezierTo(5,12,13,12)..lineTo(size.width*.43,12)..lineTo(size.width*.55,23)..lineTo(size.width-10,23)..quadraticBezierTo(size.width-5,23,size.width-5,30)..lineTo(size.width-5,size.height-14)..quadraticBezierTo(size.width-5,size.height-7,size.width-13,size.height-7)..lineTo(13,size.height-7)..quadraticBezierTo(5,size.height-7,5,size.height-14)..close();canvas.drawPath(path,p);
-      case NodeShape.rectangle:canvas.drawRRect(RRect.fromRectAndRadius(r.deflate(7),const Radius.circular(10)),p);
-      case NodeShape.circle:canvas.drawCircle(center,size.width*.42,p);
-      case NodeShape.donut:canvas.drawCircle(center,size.width*.31,p..style=PaintingStyle.stroke..strokeWidth=size.width*.22);
+        final w = size.width;
+        final h = size.height;
+        return path..moveTo(w * .06, h * .25)..quadraticBezierTo(w * .06, h * .15, w * .16, h * .15)
+          ..lineTo(w * .43, h * .15)..lineTo(w * .55, h * .28)..lineTo(w * .86, h * .28)
+          ..quadraticBezierTo(w * .94, h * .28, w * .94, h * .37)..lineTo(w * .94, h * .83)
+          ..quadraticBezierTo(w * .94, h * .91, w * .84, h * .91)..lineTo(w * .16, h * .91)
+          ..quadraticBezierTo(w * .06, h * .91, w * .06, h * .83)..close();
+      case NodeShape.rectangle:
+        return path..addRRect(RRect.fromRectAndRadius(rect.deflate(size.width * .09), Radius.circular(size.width * .12)));
+      case NodeShape.circle:
+      case NodeShape.donut:
+        return path..addOval(Rect.fromCircle(center: rect.center, radius: size.width * .42));
       default:
-        final count=switch(shape){NodeShape.triangle=>3,NodeShape.star=>10,NodeShape.hexagon=>6,_=>5};
-        final path=Path();for(var i=0;i<count;i++){final radius=size.width*(shape==NodeShape.star&&i.isOdd? .22:.44),a=-math.pi/2+i*math.pi*2/count;
-          final point=center+Offset(math.cos(a)*radius,math.sin(a)*radius);if(i==0)path.moveTo(point.dx,point.dy);else path.lineTo(point.dx,point.dy);}path.close();canvas.drawPath(path,p);
+        final count = switch (shape) {
+          NodeShape.triangle => 3, NodeShape.star => 10, NodeShape.hexagon => 6, _ => 5,
+        };
+        for (var i = 0; i < count; i++) {
+          final radius = size.width * (shape == NodeShape.star && i.isOdd ? .22 : .44);
+          final angle = -math.pi / 2 + i * math.pi * 2 / count;
+          final point = rect.center + Offset(math.cos(angle), math.sin(angle)) * radius;
+          if (i == 0) { path.moveTo(point.dx, point.dy); } else { path.lineTo(point.dx, point.dy); }
+        }
+        return path..close();
     }
   }
-  @override bool shouldRepaint(covariant NodePainter old)=>old.shape!=shape||old.color!=color||old.file!=file;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final border = outline(shape, size, file: file);
+    final paint = Paint()..color = color;
+    if (shape == NodeShape.donut && !file) {
+      canvas.drawCircle(size.center(Offset.zero), size.width * .31,
+        paint..style = PaintingStyle.stroke..strokeWidth = size.width * .22);
+    } else {
+      canvas.drawPath(border, paint);
+    }
+    if (file) {
+      final ink = Paint()..color = graphite.withValues(alpha: .55)..strokeWidth = 1.5;
+      for (var i = 0; i < 3; i++) {
+        final y = size.height * (.36 + i * .12);
+        canvas.drawLine(Offset(size.width * .27, y), Offset(size.width * .73, y), ink);
+      }
+    }
+    if (selected) {
+      canvas.drawPath(border, Paint()..color = alignGold..style = PaintingStyle.stroke..strokeWidth = 1.5);
+    }
+  }
+
+  @override
+  bool shouldRepaint(covariant NodePainter old) =>
+      old.shape != shape || old.color != color || old.file != file || old.selected != selected;
 }
 class ConnectionPainter extends CustomPainter {
   final List<WorkspaceNode> nodes;final String? selected;final int signature;
-  ConnectionPainter(this.nodes,this.selected):signature=Object.hashAll(nodes.map((n)=>Object.hash(n.id,n.parentId,n.x,n.y,n.size)));
+  ConnectionPainter(this.nodes,this.selected):signature=Object.hashAll(nodes.map((n)=>Object.hash(n.id,n.parentId,n.x,n.y,n.size,n.rotation,n.shape,n.isFolder)));
   @override void paint(Canvas canvas,Size size) {
     final byId={for(final n in nodes)n.id:n};
     final grid=<(int,int),List<WorkspaceNode>>{};for(final n in nodes){grid.putIfAbsent(((n.x/160).floor(),(n.y/160).floor()),()=>[]).add(n);}
     for(final n in nodes){final p=byId[n.parentId];if(p==null)continue;
-      final a=p.position+Offset(p.size/2,0),b=n.position-Offset(n.size/2,0);var middle=(a.dx+b.dx)/2;
+      if ((p.position - n.position).distanceSquared < 1) continue;
+      final a = edgePoint(p, n.position), b = edgePoint(n, p.position);
+      if (((b.dx - a.dx) * (n.x - p.x) + (b.dy - a.dy) * (n.y - p.y)) <= 0) continue;
+      final delta = b - a;
+      var bend = Offset.zero;
       // Detour around unrelated node bounds; the cost scales with visible nodes.
-      final gx=(middle/160).floor(),gy=((a.dy+b.dy)/320).floor();
+      final center = (a + b) / 2;
+      final gx = (center.dx / 160).floor(), gy = (center.dy / 160).floor();
       final obstacles=[for(var x=gx-1;x<=gx+1;x++)for(var y=gy-1;y<=gy+1;y++)...?grid[(x,y)]];
       for(final obstacle in obstacles){if(obstacle.id==p.id||obstacle.id==n.id)continue;
         final bounds=Rect.fromCenter(center:obstacle.position,width:obstacle.size+35,height:obstacle.size+65);
-        if(bounds.contains(Offset(middle,(a.dy+b.dy)/2)))middle=bounds.right+28;}
-      final path=Path()..moveTo(a.dx,a.dy)..cubicTo(middle,a.dy,middle,b.dy,b.dx,b.dy);
+        if (bounds.contains(center)) {
+          final normal = Offset(-delta.dy, delta.dx) / delta.distance;
+          final side = (center - obstacle.position).dx * normal.dx + (center - obstacle.position).dy * normal.dy;
+          bend = normal * (side < 0 ? -1 : 1) * math.min(55, delta.distance * .25);
+          break;
+        }
+      }
+      final ctrl1 = a + delta * .30 + bend;
+      final ctrl2 = b - delta * .30 + bend;
+      final path = Path()..moveTo(a.dx, a.dy)..cubicTo(ctrl1.dx, ctrl1.dy, ctrl2.dx, ctrl2.dy, b.dx, b.dy);
       canvas.drawPath(path,Paint()..color=opticalBlue.withValues(alpha:p.id==selected||n.id==selected? .95:.4)..style=PaintingStyle.stroke..strokeWidth=2);
     }
   }
+  static Offset edgePoint(WorkspaceNode node, Offset toward) {
+    final direction = toward - node.position;
+    if (direction == Offset.zero) return node.position;
+    final size = Size.square(node.size);
+    final center = size.center(Offset.zero);
+    final angle = math.atan2(direction.dy, direction.dx) - node.rotation;
+    final unit = Offset(math.cos(angle), math.sin(angle));
+    final outline = NodePainter.outline(node.shape, size, file: !node.isFolder);
+    var inside = 0.0, outside = node.size;
+    for (var i = 0; i < 12; i++) {
+      final mid = (inside + outside) / 2;
+      if (outline.contains(center + unit * mid)) { inside = mid; } else { outside = mid; }
+    }
+    return node.position + direction / direction.distance * inside;
+  }
+
   @override bool shouldRepaint(covariant ConnectionPainter old)=>old.signature!=signature||old.selected!=selected;
 }

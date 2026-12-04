@@ -24,6 +24,50 @@ Future<void> setup(WidgetTester tester,WorkspaceController c,{PdfService? pdf})a
   await tester.pumpWidget(RepaintBoundary(child:AlignApp(controller:c,pdf:pdf)));await tester.pumpAndSettle();
 }
 void main(){
+  testWidgets('double-touch down zooms in and up zooms out', (tester) async {
+    final c = WorkspaceController(WorkspaceData());
+    final doc = c.addDocument('Zoom gesture');
+    await setup(tester, c);
+    final origin = tester.getCenter(find.byKey(const ValueKey('document-viewport')));
+    Future<void> doubleDrag(double y) async {
+      await tester.tapAt(origin);
+      await tester.pump(const Duration(milliseconds: 75));
+      final move = await tester.startGesture(origin);
+      await move.moveBy(Offset(0, y));
+      await move.up();
+      await tester.pumpAndSettle();
+    }
+    double zoom() => ((c.session['zoom'] as Map)[doc.id] as List).first as double;
+    await doubleDrag(75);
+    expect(zoom(), greaterThan(1));
+    await tester.pump(const Duration(milliseconds: 350));
+    await doubleDrag(-75);
+    expect(zoom(), closeTo(1, .05));
+    expect(doc.pages.single.strokes, isEmpty);
+  });
+
+  testWidgets('stylus movement and palm drag leave the document zoom fixed', (tester) async {
+    final c = WorkspaceController(WorkspaceData());
+    final doc = c.addDocument('Pen and palm');
+    doc.pages.add(NotePage());
+    await setup(tester, c);
+    final origin = tester.getCenter(find.byKey(const ValueKey('document-viewport')));
+    final pen = await tester.startGesture(origin, pointer: 21, kind: PointerDeviceKind.stylus);
+    await tester.pump();
+    await pen.moveBy(const Offset(30, 0));
+    final palm = await tester.startGesture(origin + const Offset(80, 70), pointer: 22);
+    await palm.moveBy(const Offset(45, 60));
+    await tester.pump();
+    await palm.up();
+    await pen.moveBy(const Offset(15, 6));
+    await pen.up();
+    await tester.pumpAndSettle();
+    final matrix = (c.session['zoom'] as Map?)?[doc.id] as List?;
+    expect(matrix?.first ?? 1.0, 1.0);
+    expect((c.session['scroll'] as Map?)?[doc.id] ?? 0.0, 0.0);
+    expect(doc.pages.first.strokes, hasLength(1));
+  });
+
   testWidgets('text recognition completion preserves the next active pen gesture',(tester)async{
     final c=WorkspaceController(WorkspaceData());c.addDocument('Recognition');c.state('bVisible',false);
     final pdf=PendingTextPdf();
