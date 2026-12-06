@@ -84,6 +84,7 @@ class InkEngine {
               color: stroke.color,
               width: stroke.width,
               opacity: stroke.opacity,
+              pressure: stroke.pressure,
               points: segment,
             ),
           );
@@ -100,6 +101,104 @@ class InkEngine {
       commit();
     }
     return output;
+  }
+
+  static PageObject? heldShape(InkStroke stroke) {
+    final points = stroke.points.map((point) => point.offset).toList();
+    if (points.length < 5) return null;
+    final bounds = Rect.fromLTRB(
+      points.map((p) => p.dx).reduce(math.min), points.map((p) => p.dy).reduce(math.min),
+      points.map((p) => p.dx).reduce(math.max), points.map((p) => p.dy).reduce(math.max),
+    );
+    if (bounds.longestSide < 24) return null;
+    final closed = (points.first - points.last).distance < math.max(6, bounds.longestSide * .13);
+    final tolerance = math.max(2.4, bounds.longestSide * (closed ? .055 : .04));
+    final simplified = _simplify(points, tolerance);
+    if (!closed) {
+      final length = (points.last - points.first).distance;
+      if (length < bounds.longestSide * .76) return null;
+      if (simplified.length == 2 && points.every((p) => _distanceToLine(p, points.first, points.last) < tolerance)) {
+        final from = points.first;
+        var to = points.last;
+        if ((to.dy - from.dy).abs() < length * .082) to = Offset(to.dx, from.dy);
+        if ((to.dx - from.dx).abs() < length * .082) to = Offset(from.dx, to.dy);
+        return shapeFromVertices(stroke, 'line', [from, to]);
+      }
+      if (simplified.length == 4 &&
+          (simplified[1] - simplified[0]).distance > 2 * (simplified[2] - simplified[1]).distance &&
+          (simplified[3] - simplified[1]).distance < tolerance * 2) {
+        return shapeFromVertices(stroke, 'arrow', simplified.take(2).toList());
+      }
+      return null;
+    }
+    if (bounds.shortestSide < 16) return null;
+    final vertices = simplified.take(simplified.length - 1).toList();
+    if (points.length >= 12 && vertices.length >= 6) {
+      final distances = points.map((p) {
+        final x = (p.dx - bounds.center.dx) / (bounds.width / 2);
+        final y = (p.dy - bounds.center.dy) / (bounds.height / 2);
+        return (math.sqrt(x * x + y * y) - 1).abs();
+      });
+      if (distances.reduce((a, b) => a + b) / points.length < .13) {
+        return PageObject(kind: 'shape', annotation: true, shape: 'ellipse', x: bounds.left, y: bounds.top,
+          width: bounds.width, height: bounds.height, lineWidth: stroke.width, color: stroke.color);
+      }
+    }
+    if (vertices.length < 3 || (vertices.length > 6 && vertices.length != 10)) return null;
+    final turns = [
+      for (var i = 0; i < vertices.length; i++)
+        _turn(vertices[i], vertices[(i + 1) % vertices.length], vertices[(i + 2) % vertices.length]),
+    ];
+    final convex = turns.every((turn) => turn > .3) || turns.every((turn) => turn < -.3);
+    final star = vertices.length == 10 && List.generate(10, (i) => turns[i] * turns[(i + 1) % 10] < 0).every((value) => value);
+    if (!convex && !star) return null;
+    final shape = switch (vertices.length) {
+      3 => 'triangle', 4 => 'rectangle', 6 => 'hexagon', 10 => 'star', _ => 'polygon',
+    };
+    return shapeFromVertices(stroke, shape, vertices);
+  }
+
+  static PageObject shapeFromVertices(InkStroke stroke, String shape, List<Offset> vertices) {
+    final x = vertices.map((p) => p.dx).reduce(math.min), y = vertices.map((p) => p.dy).reduce(math.min);
+    final width = math.max(1.0, vertices.map((p) => p.dx).reduce(math.max) - x);
+    final height = math.max(1.0, vertices.map((p) => p.dy).reduce(math.max) - y);
+    return PageObject(kind: 'shape', annotation: true, shape: shape, x: x, y: y, width: width, height: height,
+      color: stroke.color, lineWidth: stroke.width,
+      vertices: [for (final p in vertices) Offset((p.dx - x) / width, (p.dy - y) / height)]);
+  }
+
+  static double _turn(Offset a, Offset b, Offset c) {
+    final v = b - a, w = c - b;
+    return math.atan2(v.dx * w.dy - v.dy * w.dx, v.dx * w.dx + v.dy * w.dy);
+  }
+
+  static double _distanceToLine(Offset point, Offset start, Offset end) {
+    final delta = end - start;
+    if (delta == Offset.zero) return (point - start).distance;
+    final v = point - start;
+    final amount = ((v.dx * delta.dx + v.dy * delta.dy) / delta.distanceSquared).clamp(0.0, 1.0);
+    return (point - (start + delta * amount)).distance;
+  }
+
+  static List<Offset> _simplify(List<Offset> points, double tolerance) {
+    if (points.length <= 2) return points;
+    final sampled = points.length > 512
+      ? [for (var i = 0; i < 511; i++) points[i * (points.length - 1) ~/ 511], points.last]
+      : points;
+    final segments = [(0, sampled.length - 1)];
+    final kept = <int>{0, sampled.length - 1};
+    while (segments.isNotEmpty) {
+      final (start, end) = segments.removeLast();
+      var distance = tolerance, index = 0;
+      for (var i = start + 1; i < end; i++) {
+        final next = _distanceToLine(sampled[i], sampled[start], sampled[end]);
+        if (next > distance) { distance = next; index = i; }
+      }
+      if (index == 0) continue;
+      kept.add(index);
+      segments.addAll([(start, index), (index, end)]);
+    }
+    return [for (final index in kept.toList()..sort()) sampled[index]];
   }
 
   static bool polygonContains(List<Offset> polygon, Offset p) {

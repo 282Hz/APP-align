@@ -18,7 +18,7 @@ int _emu(double p)=>(p*12700).round();
 class PptxService {
   final LocalStore store;
   PptxService(this.store);
-  Future<Uint8List> export(NoteDocument doc,Future<Uint8List?> Function(NotePage) sourceImage) async {
+  Future<Uint8List> export(NoteDocument doc,Future<Uint8List?> Function(NotePage) sourceImage, {Future<Uint8List> Function(PageObject)? renderObject}) async {
     final zip=Archive(),overrides=<String>[];
     void put(String path,String data)=>zip.addFile(ArchiveFile(path,utf8.encode(data).length,utf8.encode(data)));
     void binary(String path,Uint8List bytes)=>zip.addFile(ArchiveFile(path,bytes.length,bytes));
@@ -42,6 +42,11 @@ class PptxService {
       if(source!=null)picture('page$n.png',source,0,0,page.width,page.height);
       for(final o in page.objects) {
         final id=nextId++;ids[o.id]=id;
+        if (renderObject != null && (o.kind == 'memo' || o.kind == 'shape' && o.customShape)) {
+          picture('object-$n-$id.png', await renderObject(o), o.x, o.y, o.width, o.height,
+            rotation: o.rotation, objectId: o.id);
+          continue;
+        }
         if(o.kind=='image'&&o.asset!=null){picture('object-$n-$id.png',await storeFile(o.asset!),o.x,o.y,o.width,o.height,rotation:o.rotation,objectId:o.id);continue;}
         final name=escapeXml(o.id),x=xfrm(o.x,o.y,o.width,o.height,rotation:o.rotation);
         final geom=switch(o.shape){'circle'=>'ellipse','triangle'=>'triangle','star'=>'star5','hexagon'=>'hexagon','polygon'=>'pentagon','arrow'=>'rightArrow',_=>'rect'};
@@ -54,7 +59,7 @@ class PptxService {
         final id=nextId++,r=ink.bounds.inflate(.1),highlight=ink.tool==InkTool.highlighter;
         final path=StringBuffer('<a:moveTo><a:pt x="${_emu(ink.points.first.x-r.left)}" y="${_emu(ink.points.first.y-r.top)}"/></a:moveTo>');
         for(final point in ink.points.skip(1))path.write('<a:lnTo><a:pt x="${_emu(point.x-r.left)}" y="${_emu(point.y-r.top)}"/></a:lnTo>');
-        shapes.add('<p:sp><p:nvSpPr><p:cNvPr id="$id" name="${ink.id}"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr><p:spPr>${xfrm(r.left,r.top,r.width,r.height)}<a:custGeom><a:avLst/><a:gdLst/><a:ahLst/><a:cxnLst/><a:rect l="0" t="0" r="r" b="b"/><a:pathLst><a:path w="${_emu(r.width)}" h="${_emu(r.height)}" fill="none">$path</a:path></a:pathLst></a:custGeom><a:noFill/><a:ln w="${_emu(ink.width)}" cap="rnd"><a:solidFill><a:srgbClr val="${_color(ink.color)}">${highlight?'<a:alpha val="34000"/>':''}</a:srgbClr></a:solidFill></a:ln></p:spPr></p:sp>');
+        shapes.add('<p:sp><p:nvSpPr><p:cNvPr id="$id" name="${ink.id}"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr><p:spPr>${xfrm(r.left,r.top,r.width,r.height)}<a:custGeom><a:avLst/><a:gdLst/><a:ahLst/><a:cxnLst/><a:rect l="0" t="0" r="r" b="b"/><a:pathLst><a:path w="${_emu(r.width)}" h="${_emu(r.height)}" fill="none">$path</a:path></a:pathLst></a:custGeom><a:noFill/><a:ln w="${_emu(ink.width)}" cap="rnd"><a:solidFill><a:srgbClr val="${_color(ink.color)}">${highlight?'<a:alpha val="${(ink.opacity * 100000).round()}"/>':''}</a:srgbClr></a:solidFill></a:ln></p:spPr></p:sp>');
       }
       final layoutRid='rId${rels.length+1}';rels.add(_rel(layoutRid,'slideLayout','../slideLayouts/slideLayout1.xml'));
       if(page.script.isNotEmpty){final notesRid='rId${rels.length+1}';rels.add(_rel(notesRid,'notesSlide','../notesSlides/notesSlide$n.xml'));

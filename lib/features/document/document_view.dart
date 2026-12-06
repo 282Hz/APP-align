@@ -227,10 +227,15 @@ class _DocumentViewState extends State<DocumentView> {
             onPointerUp: (event) {
               _releasePen(event);
               _finishTap(event);
-              if (!widget.readOnly && _pull > 105 && !c.locked) {
+              if (!widget.readOnly && _pull > 105 && !c.locked && event.kind == PointerDeviceKind.touch) {
                 c.activate(widget.documentId);
                 c.setPage(doc.pages.length - 1);
-                c.addPage();
+                final paper = switch (c.settings['defaultPaper']) {
+                  'A5' => const Size(419.53, 595.28),
+                  '16:9' => const Size(960, 540),
+                  _ => const Size(595.28, 841.89),
+                };
+                c.addPage(size: paper);
               }
               if (_pull != 0) setState(() => _pull = 0);
             },

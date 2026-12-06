@@ -34,6 +34,20 @@ enum InkTool {
 
 enum BackgroundKind { blank, ruled, grid, dotted, cornell }
 
+enum GridPreset {
+  linesNarrow('좁은 줄선', 5, false),
+  linesMedium('중간 줄선', 8, false),
+  linesWide('넓은 줄선', 12, false),
+  gridNarrow('좁은 그리드', 3, true),
+  gridMedium('중간 그리드', 5, true),
+  gridWide('넓은 그리드', 10, true);
+
+  const GridPreset(this.label, this.mm, this.square);
+  final String label;
+  final double mm;
+  final bool square;
+}
+
 enum TextLayout { free, titleBody, body, columns }
 
 enum EffectKind { appear, disappear, fade, move }
@@ -60,6 +74,7 @@ const backgroundNames = ['무지', '줄', '모눈', '점선', '코넬'];
 class WorkspaceNode {
   String id, name;
   String? parentId, documentId;
+  String emoji;
   double x, y, size, rotation;
   int color, created, modified;
   NodeShape shape;
@@ -69,6 +84,7 @@ class WorkspaceNode {
     required this.name,
     this.parentId,
     this.documentId,
+    this.emoji = '',
     this.x = 600,
     this.y = 500,
     this.size = 80,
@@ -89,6 +105,7 @@ class WorkspaceNode {
     'name': name,
     'parent': parentId,
     'document': documentId,
+    if (emoji.isNotEmpty) 'emoji': emoji,
     'x': x,
     'y': y,
     'size': size,
@@ -104,6 +121,7 @@ class WorkspaceNode {
     name: j['name'],
     parentId: j['parent'],
     documentId: j['document'],
+    emoji: j['emoji'] as String? ?? '',
     x: number(j['x']),
     y: number(j['y']),
     size: number(j['size'], 80),
@@ -131,6 +149,7 @@ class InkStroke {
   int color;
   double width;
   double opacity;
+  int? pressure;
   List<InkPoint> points;
   InkStroke({
     String? id,
@@ -139,6 +158,7 @@ class InkStroke {
     required this.color,
     required this.width,
     this.opacity = .34,
+    this.pressure,
     required this.points,
   }) : id = id ?? newId();
   Rect get bounds => points.isEmpty
@@ -200,6 +220,7 @@ class InkStroke {
       color: j['color'],
       width: number(j['width'], 2),
       opacity: number(j['opacity'], .34).clamp(0, 1),
+      pressure: j['pressure'] as int?,
       points: points,
     );
   }
@@ -213,6 +234,12 @@ class PageObject {
   int? fillColor;
   String align;
   Rect? sourceRect;
+  String lineStyle;
+  List<Offset> vertices;
+  List<double> corners;
+  bool collapsed, annotation;
+  bool get customShape => vertices.isNotEmpty || corners.isNotEmpty ||
+      lineStyle != 'solid' || shape == 'ellipse' || shape == 'square';
   PageObject({
     String? id,
     this.kind = 'text',
@@ -232,7 +259,12 @@ class PageObject {
     this.fillColor,
     this.align = 'left',
     this.sourceRect,
-  }) : id = id ?? newId();
+    this.lineStyle = 'solid',
+    this.collapsed = false,
+    this.annotation = false,
+    List<Offset>? vertices,
+    List<double>? corners,
+  }) : id = id ?? newId(), vertices = vertices ?? [], corners = corners ?? [];
   Rect get rect => Rect.fromLTWH(x, y, width, height);
   Json toJson() => {
     'id': id,
@@ -252,6 +284,11 @@ class PageObject {
     'color': color,
     if (fillColor != null) 'fillColor': fillColor,
     'align': align,
+    if (collapsed) 'collapsed': true,
+    if (annotation) 'annotation': true,
+    if (lineStyle != 'solid') 'lineStyle': lineStyle,
+    if (vertices.isNotEmpty) 'vertices': [for (final v in vertices) [v.dx, v.dy]],
+    if (corners.isNotEmpty) 'corners': corners,
     if (sourceRect != null)
       'sourceRect': [
         sourceRect!.left,
@@ -278,6 +315,12 @@ class PageObject {
     color: j['color'] ?? 0xff29333d,
     fillColor: j['fillColor'] as int?,
     align: j['align'] ?? 'left',
+    collapsed: j['collapsed'] == true,
+    annotation: j['annotation'] == true,
+    lineStyle: j['lineStyle'] as String? ?? 'solid',
+    vertices: [for (final v in j['vertices'] as List? ?? const [])
+      Offset(number(v[0]), number(v[1]))],
+    corners: [for (final value in j['corners'] as List? ?? const []) number(value)],
     sourceRect: j['sourceRect'] == null
         ? null
         : Rect.fromLTWH(
@@ -481,19 +524,22 @@ class ToolPreset {
   int color;
   double width;
   bool favorite;
-  ToolPreset(this.tool, this.color, this.width, {this.favorite = false});
-  String get key => '${tool.name}:$color:$width';
+  final Json options;
+  ToolPreset(this.tool, this.color, this.width, {this.favorite = false, this.options = const {}});
+  String get key => '${tool.name}:$color:$width:${options.entries.map((e) => '${e.key}=${e.value}').join(',')}';
   Json toJson() => {
     'tool': tool.name,
     'color': color,
     'width': width,
     'favorite': favorite,
+    if (options.isNotEmpty) 'options': options,
   };
   factory ToolPreset.fromJson(Json j) => ToolPreset(
     InkTool.values.byName(j['tool']),
     j['color'],
     number(j['width'], 2),
     favorite: j['favorite'] ?? false,
+    options: Map<String, dynamic>.from(j['options'] as Map? ?? const {}),
   );
 }
 

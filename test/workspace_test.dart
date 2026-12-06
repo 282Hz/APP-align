@@ -79,11 +79,11 @@ void main() {
       await mount(tester, c, const Size(1280, 800));
       expect(find.byTooltip('공유'), findsOneWidget);
       await captureReview(tester, 'document-$left');
-      final manage = find.byTooltip('관리');
+      final manage = find.byTooltip('편집');
       await tester.ensureVisible(manage);
       await tester.tap(manage);
       await tester.pumpAndSettle();
-      expect(find.text('문서 관리'), findsOneWidget);
+      expect(find.text('페이지 편집'), findsOneWidget);
       await captureReview(tester, 'pages-$left');
       expect(tester.takeException(), isNull);
       final before = c.active!.pages.length;
@@ -134,7 +134,7 @@ void main() {
     expect(c.active!.pages, hasLength(count));
     expect(tester.takeException(), isNull);
   });
-  testWidgets('plus opens choices and reference stays in place across tabs', (
+  testWidgets('tab plus opens folders and reference stays in place across tabs', (
     tester,
   ) async {
     final c = fixture(documents: true, dark: true);
@@ -146,11 +146,14 @@ void main() {
     addTearDown(tester.view.resetPhysicalSize);
     addTearDown(tester.view.resetDevicePixelRatio);
     await mount(tester, c, const Size(412, 915));
-    await tester.tap(find.byTooltip('추가'));
+    await tester.tap(find.byTooltip('탭 추가'));
     await tester.pumpAndSettle();
-    expect(find.byTooltip('새 페이지'), findsOneWidget);
-    expect(find.byType(TextField), findsNothing);
+    expect(c.inDocuments, isFalse);
     expect(original.pages, hasLength(2));
+    await tester.tap(find.byTooltip('폴더'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('이동'));
+    await tester.pumpAndSettle();
     await captureReview(tester, 'document-add-actions');
     await tester.tap(find.byTooltip('참고창'));
     await tester.pumpAndSettle();
@@ -187,7 +190,7 @@ void main() {
   });
 
   testWidgets(
-    'reselecting pen opens compact settings and restores tool choices',
+    'double-tap pen replaces the dock and restores it without shifting the page',
     (tester) async {
       final c = fixture(documents: true, dark: true);
       c.setTool(InkTool.hand);
@@ -199,14 +202,22 @@ void main() {
       await tester.tap(pen);
       await tester.pumpAndSettle();
       expect(find.text('밑줄 자동 인식'), findsNothing);
+      final document = find.byKey(const ValueKey('document-viewport'));
+      final documentBounds = tester.getRect(document);
+      await tester.tap(pen);
+      await tester.pump(const Duration(milliseconds: 75));
       await tester.tap(pen);
       await tester.pumpAndSettle();
-      expect(find.text('밑줄 자동 인식'), findsOneWidget);
-      final panel = find
-          .ancestor(of: find.text('밑줄 자동 인식'), matching: find.byType(Material))
-          .first;
+      expect(find.text('펜 설정'), findsOneWidget);
+      final panel = find.byKey(const ValueKey('big-b'));
+      expect(tester.getRect(document), documentBounds);
+      expect(tester.getRect(panel).right, 915);
       expect(tester.getSize(panel).width, lessThan(915 / 2));
       await captureReview(tester, 'compact-pen-landscape-dark');
+      await tester.tapAt(const Offset(180, 160));
+      await tester.pumpAndSettle();
+      expect(panel, findsNothing);
+      expect(tester.getRect(document), documentBounds);
       c.setTool(InkTool.fountain);
       c.setting('color', 0xff782214);
       c.setting('width', 4.5);
@@ -228,8 +239,10 @@ void main() {
     await mount(tester, c, const Size(412, 915));
     await tester.tap(find.text('폴더 만들기'));
     await tester.pumpAndSettle();
+    await tester.tap(find.text('다음'));
+    await tester.pumpAndSettle();
     await tester.enterText(find.byType(TextField).first, '연구');
-    await tester.tap(find.text('저장'));
+    await tester.tap(find.text('완료'));
     await tester.pumpAndSettle();
     expect(c.data.nodes.single.name, '연구');
   });

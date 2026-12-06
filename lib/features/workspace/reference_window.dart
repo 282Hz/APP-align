@@ -88,7 +88,13 @@ class _ReferenceWindowState extends State<ReferenceWindow> {
                 child: Row(
                   children: [
                     Expanded(
-                      child: GestureDetector(
+                      child: LongPressDraggable<String>(
+                        data: 'reference:${widget.documentId}',
+                        feedback: Material(
+                          color: Theme.of(context).colorScheme.surface,
+                          child: Padding(padding: const EdgeInsets.all(8), child: Text(doc.title)),
+                        ),
+                        child: GestureDetector(
                         behavior: HitTestBehavior.opaque,
                         onPanUpdate: (event) => setState(
                           () => location = Offset(
@@ -112,6 +118,7 @@ class _ReferenceWindowState extends State<ReferenceWindow> {
                           ),
                         ),
                       ),
+                    ),
                     ),
                     IconButton(
                       tooltip: minimized ? '참고창 복원' : '참고창 최소화',
