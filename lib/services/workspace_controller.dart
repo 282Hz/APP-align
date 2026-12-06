@@ -96,7 +96,8 @@ class WorkspaceController extends ChangeNotifier {
     }catch(e){saveError='저장 실패: $e';}
   }
   DocumentTextController? inlineText;
-  VoidCallback? commitInlineText;
+  VoidCallback? commitInlineText, focusInlineText;
+  bool inlineFormatting = false;
 
   Object? textValue(String key) => inlineText == null ? settings[key] : inlineText!.styleValue(key);
 

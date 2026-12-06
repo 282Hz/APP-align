@@ -168,7 +168,7 @@ class _PageSurfaceState extends State<PageSurface> with TickerProviderStateMixin
               ),
               decoration: const InputDecoration(border: InputBorder.none, isCollapsed: true,
                 contentPadding: EdgeInsets.zero, filled: false),
-              onTapOutside: (_) => _inlineFocus.unfocus(),
+              onTapOutside: (_) { if (!c.inlineFormatting) _inlineFocus.unfocus(); },
             ),
           ),
           if (!widget.thumbnail && !widget.readOnly && !widget.presenting && !c.locked)
@@ -726,6 +726,7 @@ class _PageSurfaceState extends State<PageSurface> with TickerProviderStateMixin
     _inlineText.load(object, defaults: previous == null ? c.settings : null);
     c.inlineText = _inlineText;
     c.commitInlineText = _commitInlineEditor;
+    c.focusInlineText = _inlineFocus.requestFocus;
     setState(() { _inlineObject = object; _inlineNew = previous == null; });
     _inlineFocus.requestFocus();
     c.changed(save: false);
@@ -740,11 +741,13 @@ class _PageSurfaceState extends State<PageSurface> with TickerProviderStateMixin
     if (identical(c.inlineText, _inlineText)) {
       c.inlineText = null;
       c.commitInlineText = null;
+      c.focusInlineText = null;
+      c.inlineFormatting = false;
     }
   }
 
   void _inlineFocusChanged() {
-    if (!_inlineFocus.hasFocus) _commitInlineEditor();
+    if (!_inlineFocus.hasFocus && !c.inlineFormatting) _commitInlineEditor();
   }
 
   void _commitInlineEditor() {

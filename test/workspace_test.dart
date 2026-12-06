@@ -331,6 +331,7 @@ void main() {
     addTearDown(tester.view.resetPhysicalSize);
     addTearDown(tester.view.resetDevicePixelRatio);
     await mount(tester, c, const Size(412, 915));
+    await captureReview(tester, '00-phone-empty-workspace');
     await tester.tap(find.byTooltip('새 폴더'));
     await tester.pumpAndSettle();
     await captureReview(tester, 'folder-create');
@@ -443,6 +444,7 @@ void main() {
     addTearDown(c.dispose);
     addTearDown(tester.view.resetPhysicalSize);
     addTearDown(tester.view.resetDevicePixelRatio);
+    addTearDown(tester.view.resetViewInsets);
     await mount(tester, c, const Size(390, 844));
     await tester.tap(find.byTooltip('글자'));
     await tester.pumpAndSettle();
@@ -454,6 +456,14 @@ void main() {
     await tester.pumpAndSettle();
     await captureReview(tester, '00-phone-inline-text');
     expect(find.byType(TextField), findsOneWidget);
+    final pageWidth = tester.getSize(find.byKey(const ValueKey('document-viewport'))).width;
+    tester.view.viewInsets = const FakeViewPadding(bottom: 280);
+    await tester.pumpAndSettle();
+    expect(tester.getRect(find.byKey(const ValueKey('primary-dock'))).bottom, lessThan(565));
+    expect(tester.getSize(find.byKey(const ValueKey('document-viewport'))).width, pageWidth);
+    await captureReview(tester, '00-phone-text-inset');
+    tester.view.resetViewInsets();
+    await tester.pumpAndSettle();
     FocusManager.instance.primaryFocus?.unfocus();
     await tester.pumpAndSettle();
     expect(c.page!.objects.where((object) => object.text == '새 본문').single.bold, isTrue);
@@ -477,12 +487,23 @@ void main() {
         const TextSelection(baseOffset: 0, extentOffset: 2);
     await tester.tap(find.byTooltip('굵게'));
     await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('글자색'));
+    await tester.pumpAndSettle();
+    expect(c.inlineText?.selection, const TextSelection(baseOffset: 0, extentOffset: 2));
+    await tester.tap(find.text('강조색'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('닫기'));
+    await tester.pumpAndSettle();
     FocusManager.instance.primaryFocus?.unfocus();
     await tester.pumpAndSettle();
     final object = c.page!.objects.singleWhere((object) => object.text == '한글 글자');
     expect(object.bold, isFalse);
-    expect(object.textRuns.single.toJson(), {'start': 0, 'end': 2, 'style': {'textBold': true}});
-    expect(PageObject.fromJson(object.toJson()).textRuns.single.toJson(), object.textRuns.single.toJson());
+    final spans = [
+      {'start': 0, 'end': 2, 'style': {'textBold': true}},
+      {'start': 0, 'end': 2, 'style': {'textBackground': 0x66f2d34f}},
+    ];
+    expect(object.textRuns.map((run) => run.toJson()), spans);
+    expect(PageObject.fromJson(object.toJson()).textRuns.map((run) => run.toJson()), spans);
     expect(tester.takeException(), isNull);
   });
 
@@ -497,6 +518,7 @@ void main() {
     await tester.tap(file);
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 55));
+    await tester.pump(const Duration(milliseconds: 65));
     final opening = find.byWidgetPredicate((widget) => widget is DocumentOpening && widget.origin != null);
     expect(opening, findsOneWidget);
     expect(map, findsOneWidget);
@@ -613,7 +635,7 @@ void main() {
     expect(c.settings['penPressure'], 2);
     await captureReview(tester, 'design-pressure-settings');
     await tap('닫기');
-    await openTool('형광펜', 'design-highlight-settings');
+    await openTool('형광펜', '00-highlighter-settings');
     await tap('닫기');
     await openTool('레이저', 'design-laser-settings');
     await tap('닫기');
@@ -626,7 +648,7 @@ void main() {
     await captureReview(tester, 'design-image-tools');
     await tap('편집');
     await tap('용지');
-    await captureReview(tester, 'design-paper-settings');
+    await captureReview(tester, '00-paper-settings');
     await tester.tap(find.text('A5'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('현재 페이지'));

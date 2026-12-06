@@ -190,6 +190,7 @@ class _WorkspaceScreenState extends State<WorkspaceScreen> with WidgetsBindingOb
                 minHeight: side && !_layout.tablet ? viewport.maxHeight : 0,
                 width: _panelWidth(name, viewport.maxWidth, side),
                 expanded: pagesExpanded,
+                autofocus: !c.inlineFormatting,
                 onExpand: name == 'manage' && c.inDocuments ? () => setState(() => pagesExpanded = true) : null,
                 child: _panelContents(name, viewport.biggest),
               )),
@@ -479,8 +480,18 @@ class _WorkspaceScreenState extends State<WorkspaceScreen> with WidgetsBindingOb
       return Flex(direction:vertical?Axis.vertical:Axis.horizontal,children:[Expanded(flex:(ratio*1000).round(),child:pane(primary)),divider,Expanded(flex:((1-ratio)*1000).round(),child:pane(secondary))]);
     }));
   }
-  void _closePanel() => setState(() { openPanel = null; pagesExpanded = false; });
-  void _showPanel(String name) => setState(() => openPanel = name);
+  void _closePanel() {
+    if (c.inlineFormatting) {
+      c.inlineFormatting = false;
+      c.focusInlineText?.call();
+    }
+    setState(() { openPanel = null; pagesExpanded = false; });
+  }
+
+  void _showPanel(String name) {
+    c.inlineFormatting = name.startsWith('text-style-') && c.inlineText != null;
+    setState(() => openPanel = name);
+  }
 
   void _selectCategory(String value) {
     setState(() {
@@ -1711,7 +1722,28 @@ class _WorkspaceScreenState extends State<WorkspaceScreen> with WidgetsBindingOb
         c.changed();
         Navigator.pop(ctx);
       }
+      final outline = Theme.of(context).colorScheme.outlineVariant;
+      final original = Size(current.width, current.height);
+      final size = paper == '유지' ? (landscape == (original.width > original.height)
+        ? original : original.flipped) : _paperSize(paper, landscape);
+      final previewScale = math.min(84 / size.width, 65 / size.height);
+      final previewWidth = size.width * previewScale;
+      final previewHeight = size.height * previewScale;
       return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        Container(
+          height: 82,
+          alignment: Alignment.center,
+          decoration: BoxDecoration(border: Border.all(color: outline),
+            borderRadius: BorderRadius.circular(6)),
+          child: Container(
+            width: previewWidth, height: previewHeight, alignment: Alignment.center,
+            decoration: BoxDecoration(color: Color(color), border: Border.all(color: outline),
+              borderRadius: BorderRadius.circular(3)),
+            child: Text(paper == '유지' ? '원본' : paper, style: TextStyle(fontSize: 11,
+              color: Color(color).computeLuminance() < .35 ? Colors.white : graphite)),
+          ),
+        ),
+        const SizedBox(height: 6),
         _segments('크기', paper, const [('유지', '원본'), ('A4', 'A4'), ('A5', 'A5'), ('16:9', '16:9')],
           (value) => update(() { paper = value; if (value == '16:9') landscape = true; })),
         _segments('방향', landscape, const [(false, '세로'), (true, '가로')],
@@ -1742,7 +1774,7 @@ class _WorkspaceScreenState extends State<WorkspaceScreen> with WidgetsBindingOb
           FilledButton(onPressed: () => apply(true), child: const Text('전체 페이지')),
         ]),
       ]);
-    }));
+    }), barrierColor: const Color(0x0f000000), maxWidth: _layout.tablet ? 490 : 365);
   }
   void _recognizePage(){
     if(transfer==null||c.page==null)return;
@@ -2017,7 +2049,10 @@ class _InkSampleState extends State<_InkSample> {
                   for (final p in stroke)
                     InkPoint(p.x * extent.width, p.y * extent.height, p.p, p.t, p.tilt),
                 ]),
-          ], _highlighter ? widget.color.withValues(alpha: widget.opacity) : null)),
+          ], _highlighter ? widget.color.withValues(alpha: widget.opacity) : null,
+            Theme.of(context).textTheme.bodyMedium?.copyWith(fontSize: 16, color: graphite,
+              fontFamily: Theme.of(context).textTheme.bodyMedium?.fontFamily ?? 'sans-serif')
+              ?? const TextStyle(fontSize: 16, color: graphite))),
         )),
         if (strokes.isEmpty && !_highlighter)
           Center(child: IgnorePointer(child: Text('시험 필기',
@@ -2037,7 +2072,8 @@ class _InkSampleState extends State<_InkSample> {
 class _StrokePreview extends CustomPainter {
   final List<InkStroke> strokes;
   final Color? highlight;
-  const _StrokePreview(this.strokes, this.highlight);
+  final TextStyle labelStyle;
+  const _StrokePreview(this.strokes, this.highlight, this.labelStyle);
 
   @override
   void paint(Canvas canvas, Size size) {
@@ -2047,9 +2083,7 @@ class _StrokePreview extends CustomPainter {
     final tint = highlight;
     if (tint != null) {
       final text = TextPainter(
-        text: const TextSpan(text: '안녕하세요, 282Hz입니다',
-          style: TextStyle(fontSize: 17, color: graphite,
-            fontFamilyFallback: ['Malgun Gothic', 'Noto Sans CJK KR'])),
+        text: TextSpan(text: '안녕하세요, 282Hz입니다', style: labelStyle),
         textDirection: TextDirection.ltr, maxLines: 1,
       )..layout(maxWidth: size.width);
       final origin = Offset((size.width - text.width) / 2, (size.height - text.height) / 2);
