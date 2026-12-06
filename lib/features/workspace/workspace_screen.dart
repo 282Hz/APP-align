@@ -936,7 +936,6 @@ class _WorkspaceScreenState extends State<WorkspaceScreen> with WidgetsBindingOb
       'manage' => _layout.tablet ? 720.0 : 560.0,
       'pen' || 'highlighter' => _layout.tablet ? 520.0 : 400.0,
       'eraser' || 'laser' => _layout.tablet ? 440.0 : 380.0,
-      'paper' => _layout.tablet ? 490.0 : 365.0,
       _ => _layout.tablet ? 560.0 : 460.0,
     };
     return math.min(cap, available * (side ? (_layout.tablet ? .58 : .46) : name == 'manage' ? .96 : .90));
@@ -2031,7 +2030,7 @@ class _InkSampleState extends State<_InkSample> {
   ]);
 
   @override
-  Widget build(BuildContext context) => SizedBox(height: 62,
+  Widget build(BuildContext context) => SizedBox(height: 54,
     child: LayoutBuilder(builder: (context, box) {
       extent = box.biggest;
       return Stack(children: [
