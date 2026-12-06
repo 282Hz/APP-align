@@ -230,6 +230,11 @@ void main() {
       expect(c.tool, InkTool.fountain);
       expect(c.color, 0xff782214);
       expect(c.width, 4.5);
+      await tester.tap(pen);
+      await tester.pump(const Duration(milliseconds: 350));
+      await tester.pumpAndSettle();
+      expect(c.tool, InkTool.fountain);
+      expect(c.width, 4.5);
     },
   );
 

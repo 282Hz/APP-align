@@ -270,7 +270,11 @@ class _WorkspaceScreenState extends State<WorkspaceScreen> with WidgetsBindingOb
     c.setTool(tool);
   }
 
-  void _inkTool(InkTool group) => _selectTool(c.lastTool(group));
+  void _inkTool(InkTool group) {
+    final selected = c.tool;
+    _selectTool(c.toolGroup(selected) == group && selected != InkTool.underline
+      ? selected : c.lastTool(group));
+  }
 
   Widget _dock(bool side, double size) {
     final folders = !c.inDocuments;
