@@ -27,13 +27,14 @@ class DocumentView extends StatefulWidget {
     this.readOnly = false,
   });
   @override
-  State<DocumentView> createState() => _DocumentViewState();
+  State<DocumentView> createState() => DocumentViewState();
 }
 
-class _DocumentViewState extends State<DocumentView> {
+class DocumentViewState extends State<DocumentView> {
   WorkspaceController get c => widget.controller;
   late ScrollController scroll;
   final transform = TransformationController();
+  final _pageKeys = <String, GlobalKey>{};
   Timer? saveTimer;
   double _previous = 0, renderWidth = 700;
   int _requested = -1;
@@ -51,6 +52,24 @@ class _DocumentViewState extends State<DocumentView> {
   Offset? _zoomScene;
   String get _scrollKey => widget.readOnly ? 'referenceScroll' : 'scroll';
   String get _zoomKey => widget.readOnly ? 'referenceZoom' : 'zoom';
+
+  Rect visiblePageBounds(NotePage page) {
+    final full = Offset.zero & Size(page.width, page.height);
+    if (widget.readOnly || !mounted) return full;
+    final viewport = context.findRenderObject();
+    final surface = _pageKeys[page.id]?.currentContext?.findRenderObject();
+    if (viewport is! RenderBox || surface is! RenderBox ||
+        !viewport.hasSize || !surface.hasSize || surface.size.isEmpty) {
+      return full;
+    }
+    final topLeft = surface.globalToLocal(viewport.localToGlobal(Offset.zero));
+    final bottomRight = surface.globalToLocal(
+      viewport.localToGlobal(viewport.size.bottomRight(Offset.zero)),
+    );
+    final scale = page.width / surface.size.width;
+    final visible = Rect.fromPoints(topLeft * scale, bottomRight * scale).intersect(full);
+    return visible.isEmpty ? full : visible;
+  }
 
   @override
   void initState() {
@@ -333,7 +352,7 @@ class _DocumentViewState extends State<DocumentView> {
                                       child: RotatedBox(
                                         quarterTurns: p.quarterTurns,
                                         child: PageSurface(
-                                          key: ValueKey(p.id),
+                                          key: widget.readOnly ? ValueKey(p.id) : _pageKeys.putIfAbsent(p.id, GlobalKey.new),
                                           controller: c,
                                           documentId: doc.id,
                                           pageId: p.id,

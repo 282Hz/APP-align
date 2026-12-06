@@ -273,6 +273,7 @@ class PageObject {
     List<Offset>? vertices,
     List<double>? corners,
   }) : id = id ?? newId(), vertices = vertices ?? [], corners = corners ?? [];
+  bool get hasRasterAppearance => asset != null && (kind == 'image' || kind == 'equation');
   Rect get rect => Rect.fromLTWH(x, y, width, height);
   Json toJson() => {
     'id': id,

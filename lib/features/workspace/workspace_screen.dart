@@ -16,6 +16,7 @@ import '../../services/workspace_controller.dart';
 import '../../widgets/panels.dart';
 import '../document/b_panel.dart';
 import '../document/document_view.dart';
+import '../document/equation_editor.dart';
 import '../document/page_surface.dart';
 import '../mindmap/mindmap_view.dart';
 import '../presentation/presentation_view.dart';
@@ -35,6 +36,7 @@ class _WorkspaceScreenState extends State<WorkspaceScreen> with WidgetsBindingOb
   bool toolChosen = false;
   bool modePressed = false;
   final modeButton = GlobalKey();
+  final documentViews = <String, GlobalKey<DocumentViewState>>{};
   bool presentationActions = false, includeGrid = false, includeInk = true, includeScript = false;
   String exportFormat = 'PDF';
   double exportWidth = 1800;
@@ -244,7 +246,11 @@ class _WorkspaceScreenState extends State<WorkspaceScreen> with WidgetsBindingOb
     final split=c.session['split'] as String?;
     final storedPair=List<String>.from(c.session['splitPair']??[]);
     final hasSplit=storedPair.length==2&&storedPair.every(c.data.documents.containsKey);
-    Widget pane(String id)=>DocumentView(key:ValueKey(id),controller:c,pdf:widget.pdf,documentId:id);
+    documentViews.removeWhere((id, _) => !c.tabs.contains(id) && !storedPair.contains(id));
+    Widget pane(String id) => DocumentView(
+      key: documentViews.putIfAbsent(id, GlobalKey<DocumentViewState>.new),
+      controller: c, pdf: widget.pdf, documentId: id,
+    );
     return LayoutBuilder(builder:(context,box)=>DragTarget<String>(onWillAcceptWithDetails:(d)=>c.data.documents.containsKey(d.data),onAcceptWithDetails:(d){
       final local=(context.findRenderObject() as RenderBox?)?.globalToLocal(d.offset)??Offset.zero;
       if ((d.data == c.activeId || local.dx > box.maxWidth * .28 && local.dx < box.maxWidth * .72) &&
@@ -416,6 +422,7 @@ class _WorkspaceScreenState extends State<WorkspaceScreen> with WidgetsBindingOb
       'insert' => [
         _miniButton('메모', Icons.sticky_note_2_outlined, size, unlocked ? _insertMemo : null),
         tool('도형', Icons.category_outlined, InkTool.shape),
+        _miniButton('수식', Icons.functions, size, unlocked ? _insertEquation : null),
         _miniButton('이미지', Icons.image_outlined, size, unlocked ? () { setState(() => toolChosen = true); _selectTool(InkTool.figure); } : null,
           selected: toolChosen && c.tool == InkTool.figure, underline: true),
         _miniButton('파일', Icons.file_open_outlined, size, unlocked ? _insertFile : null),
@@ -1074,6 +1081,34 @@ class _WorkspaceScreenState extends State<WorkspaceScreen> with WidgetsBindingOb
     c.mutatePage((page) => page.objects.add(PageObject(
       kind: 'memo', annotation: true, x: 28, y: 34, width: 180, height: 85, text: text, fontSize: 14,
     )), documentId: id, pageId: pageId);
+  }
+
+  Future<void> _insertEquation() async {
+    final document = c.active;
+    final page = c.page;
+    final store = widget.pdf?.store;
+    if (document == null || page == null || store == null || c.locked) return;
+    final visible = documentViews[document.id]?.currentState?.visiblePageBounds(page)
+        ?? (Offset.zero & Size(page.width, page.height));
+    final paper = Color(page.paperColor);
+    final ink = paper.computeLuminance() < .3 ? const Color(0xfff3f4f5) : const Color(0xff29333d);
+    final result = await editEquation(context, paper: paper, ink: ink);
+    if (!mounted || result == null || c.locked) return;
+    await run('수식 삽입', () async {
+      final asset = await store.putBlob(result.png);
+      if (!mounted || c.locked || !identical(c.data.documents[document.id], document) ||
+          !document.pages.contains(page)) return;
+      final scale = math.min(1.0, math.min(visible.width * .9 / result.size.width,
+          visible.height * .9 / result.size.height));
+      final rect = Rect.fromCenter(center: visible.center,
+          width: result.size.width * scale, height: result.size.height * scale);
+      c.mutatePage((p) => p.objects.add(PageObject(
+        kind: 'equation', text: result.source, asset: asset,
+        x: rect.left, y: rect.top, width: rect.width, height: rect.height,
+        color: ink.toARGB32(), fontSize: equationFontSize * scale, annotation: true,
+      )), documentId: document.id, pageId: page.id);
+      c.setTool(InkTool.lasso);
+    });
   }
 
   Future<void> _insertFile() async {
