@@ -20,24 +20,26 @@ const baseColors = <int>[
   0xffb09180,
   0xffffffff,
 ];
-const alignGold = Color(0xffb99a58);
+const alignGold = Color(0xffb59a5d);
 const motion = Duration(milliseconds: 220);
 ThemeData alignTheme(bool dark) {
   final scheme = ColorScheme.fromSeed(
     seedColor: alignGold,
     brightness: dark ? Brightness.dark : Brightness.light,
-    primary: dark ? alignGold : const Color(0xff785e33),
+    primary: dark ? const Color(0xffd1b779) : const Color(0xff735820),
     onPrimary: dark ? const Color(0xff191b1f) : Colors.white,
-    surface: dark ? const Color(0xff23262a) : const Color(0xfffdfdfd),
-    outlineVariant: dark ? const Color(0xff373b42) : const Color(0xffe0e2e6),
-    onSurface: dark ? const Color(0xffe6e8eb) : const Color(0xff282c33),
+    surface: dark ? const Color(0xff30353b) : const Color(0xfffafbfc),
+    outline: dark ? const Color(0xff777f87) : const Color(0xffa2aab1),
+    outlineVariant: dark ? const Color(0xff505960) : const Color(0xffcdd2d6),
+    onSurface: dark ? const Color(0xffe1e5e8) : const Color(0xff384149),
+    onSurfaceVariant: dark ? const Color(0xffaeb6be) : const Color(0xff65707a),
   );
   return ThemeData(
     useMaterial3: true,
     colorScheme: scheme,
     scaffoldBackgroundColor: dark
-        ? const Color(0xff191b1f)
-        : const Color(0xffeeeff1),
+        ? const Color(0xff25292e)
+        : const Color(0xffe8eaec),
     fontFamilyFallback: const [
       'Malgun Gothic',
       'Noto Sans CJK KR',

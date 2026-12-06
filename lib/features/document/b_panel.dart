@@ -7,6 +7,7 @@ import '../../models/workspace.dart';
 import '../../services/pdf_service.dart';
 import '../../services/workspace_controller.dart';
 import '../../widgets/panels.dart';
+import '../../widgets/workspace_layout.dart';
 import 'page_surface.dart';
 
 class BPanel extends StatefulWidget {
@@ -15,7 +16,8 @@ class BPanel extends StatefulWidget {
   final VoidCallback onImport;
   final VoidCallback onClose;
   final VoidCallback onNewPage, onPageSettings;
-  final bool showScript;
+  final bool showScript, expanded;
+  final VoidCallback? onResize;
   final void Function(List<NotePage>) onExtract;
   const BPanel({
     super.key,
@@ -25,6 +27,8 @@ class BPanel extends StatefulWidget {
     required this.onNewPage,
     required this.onPageSettings,
     this.showScript = false,
+    this.expanded = false,
+    this.onResize,
     required this.onExtract,
     this.pdf,
   });
@@ -49,6 +53,7 @@ class _BPanelState extends State<BPanel> {
   Widget build(BuildContext context) {
     const level = 2;
     final isDoc = c.inDocuments;
+    final layout = WorkspaceLayout(MediaQuery.sizeOf(context));
     return Material(
       color: Theme.of(context).colorScheme.surface,
       borderRadius: BorderRadius.circular(18),
@@ -66,8 +71,13 @@ class _BPanelState extends State<BPanel> {
                         : isDoc
                         ? '페이지 편집'
                         : '폴더 관리',
-                    style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w700),
+                    style: TextStyle(fontSize: layout.title, fontWeight: FontWeight.w700),
                   ),
+                ),
+                if (widget.onResize != null) IconButton(
+                  tooltip: widget.expanded ? '페이지 창 축소' : '페이지 창 확대',
+                  onPressed: widget.onResize,
+                  icon: Icon(widget.expanded ? Icons.close_fullscreen : Icons.open_in_full),
                 ),
                 IconButton(
                   tooltip: '닫기',
@@ -270,9 +280,10 @@ class _BPanelState extends State<BPanel> {
         pages = c.active!.pages
             .where((p) => !bookmarks || p.bookmark != null)
             .toList();
-    return GridView.builder(
-      gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
-        crossAxisCount: 3,
+    return LayoutBuilder(builder: (context, constraints) => GridView.builder(
+      key: const ValueKey('page-thumbnails'),
+      gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+        crossAxisCount: constraints.maxWidth >= 660 ? 4 : constraints.maxWidth >= 312 ? 3 : 2,
         childAspectRatio: .70,
         crossAxisSpacing: 6,
         mainAxisSpacing: 6,
@@ -388,7 +399,7 @@ class _BPanelState extends State<BPanel> {
           ),
         );
       },
-    );
+    ));
   }
 
   Widget _nodes(int level) {

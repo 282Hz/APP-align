@@ -128,11 +128,10 @@ Future<WorkspaceNode?> folderEditor(BuildContext context, WorkspaceController c,
 
 class MindmapView extends StatefulWidget {
   final WorkspaceController controller;
-  final bool sideTools;
-  const MindmapView({super.key,required this.controller,this.sideTools = false});
-  @override State<MindmapView> createState()=>_MindmapViewState();
+  const MindmapView({super.key,required this.controller});
+  @override State<MindmapView> createState()=>MindmapViewState();
 }
-class _MindmapViewState extends State<MindmapView> with SingleTickerProviderStateMixin {
+class MindmapViewState extends State<MindmapView> with SingleTickerProviderStateMixin {
   WorkspaceController get c=>widget.controller;
   final transform=TransformationController();
   late AnimationController camera;
@@ -228,19 +227,32 @@ class _MindmapViewState extends State<MindmapView> with SingleTickerProviderStat
                 }),
             ),
         ]))),
-      if(c.data.nodes.isEmpty)Center(child:Column(mainAxisSize:MainAxisSize.min,children:[
-        FilledButton.icon(onPressed:()=>folderEditor(context,c),icon:const Icon(Icons.add),label:const Text('폴더 만들기')),
-        const SizedBox(height:8),Text('by 282Hz',style:TextStyle(fontSize:10,color:Theme.of(context).colorScheme.onSurfaceVariant))])),
-      Positioned(left:c.leftHand?(widget.sideTools?132:12):null,
-        right:c.leftHand?null:(widget.sideTools?132:12),bottom:widget.sideTools?60:84,
-        child:ToolButton(label:'전체 보기',size:44,icon:Icons.center_focus_weak,onTap:(){
-        c.state('freeExplore',true);if(c.data.nodes.isEmpty)return;
-        final minX=c.data.nodes.map((n)=>n.x-n.size).reduce(math.min),maxX=c.data.nodes.map((n)=>n.x+n.size).reduce(math.max);
-        final minY=c.data.nodes.map((n)=>n.y-n.size).reduce(math.min),maxY=c.data.nodes.map((n)=>n.y+n.size).reduce(math.max);
-        final scale=math.min((viewport.width-100)/(maxX-minX+80),(viewport.height-150)/(maxY-minY+80)).clamp(.12,1.3);
-        transform.value=Matrix4.identity()..translateByDouble(viewport.width/2-(minX+maxX)/2*scale,viewport.height/2-(minY+maxY)/2*scale,0,1)..scaleByDouble(scale,scale,1,1);saveCamera();})),
+      if (c.data.nodes.isEmpty) Center(child: Column(mainAxisSize: MainAxisSize.min, children: [
+        Icon(Icons.gps_fixed, size: 90, color: Theme.of(context).colorScheme.outline),
+        const SizedBox(height: 8),
+        Text('ALIGN NOTES', style: Theme.of(context).textTheme.titleLarge),
+        const SizedBox(height: 18),
+        FilledButton.icon(onPressed: () => folderEditor(context, c), icon: const Icon(Icons.add),
+          label: const Text('폴더 만들기')),
+      ])),
     ]);
   });
+  void fitAll() {
+    if (c.data.nodes.isEmpty || viewport.isEmpty) return;
+    camera.stop();
+    c.session['freeExplore'] = true;
+    final sizes = _iconSizes();
+    final bounds = c.data.nodes.map((node) => Rect.fromCenter(
+      center: node.position, width: sizes[node.id]!, height: sizes[node.id]! + 36,
+    )).reduce((a, b) => a.expandToInclude(b));
+    final scale = math.min((viewport.width - 60) / bounds.width,
+      (viewport.height - 100) / bounds.height).clamp(.12, 1.3);
+    transform.value = Matrix4.identity()
+      ..translateByDouble(viewport.width / 2 - bounds.center.dx * scale, viewport.height / 2 - bounds.center.dy * scale, 0, 1)
+      ..scaleByDouble(scale, scale, 1, 1);
+    saveCamera();
+  }
+
   Future<void> _drop(WorkspaceNode node, Map<String, double> sizes) async {
     final target = c.data.nodes.where((other) => other.id != node.id &&
       (other.position - node.position).distance < (sizes[other.id] ?? 80) * .55).lastOrNull;

@@ -17,6 +17,7 @@ class DocumentView extends StatefulWidget {
   final void Function(double)? onScroll;
   final VoidCallback? onWriting;
   final bool readOnly;
+  final double bottomOverlay;
   const DocumentView({
     super.key,
     required this.controller,
@@ -25,6 +26,7 @@ class DocumentView extends StatefulWidget {
     this.onScroll,
     this.onWriting,
     this.readOnly = false,
+    this.bottomOverlay = 0,
   });
   @override
   State<DocumentView> createState() => DocumentViewState();
@@ -157,7 +159,9 @@ class DocumentViewState extends State<DocumentView> {
     }
     return LayoutBuilder(
       builder: (context, box) {
-        final margin = box.maxWidth < 500 ? 36.0 : math.max(52.0, box.maxWidth * .26);
+        final tablet = MediaQuery.sizeOf(context).shortestSide >= 600;
+        final margin = box.maxWidth < 500 ? 36.0
+            : tablet ? math.max(56.0, box.maxWidth * .10) : math.max(52.0, box.maxWidth * .18);
         renderWidth = math.max(1, math.min(950, box.maxWidth - margin));
         if (_layoutWidth != renderWidth) {
           final oldWidth = _layoutWidth;
@@ -301,7 +305,7 @@ class DocumentViewState extends State<DocumentView> {
                         ),
                         padding: EdgeInsets.only(
                           top: widget.readOnly ? 8 : 16,
-                          bottom: widget.readOnly ? 36 : 60,
+                          bottom: widget.readOnly ? 36 : math.max(60, widget.bottomOverlay),
                         ),
                         cacheExtent: 500,
                         itemCount: doc.pages.length,
@@ -483,6 +487,15 @@ class DocumentViewState extends State<DocumentView> {
         1,
       )
       ..scaleByDouble(scale, scale, 1, 1);
+  }
+
+  void fitWidth() {
+    if (!scroll.hasClients) return;
+    final scrollOffset = scroll.offset;
+    final top = transform.toScene(Offset.zero).dy;
+    transform.value = Matrix4.identity();
+    scroll.jumpTo((scrollOffset + top).clamp(0.0, scroll.position.maxScrollExtent));
+    _saveZoom();
   }
 
   void _saveZoom() {

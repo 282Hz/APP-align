@@ -181,11 +181,13 @@ class ToolSizing extends InheritedWidget {
 class BigBOverlay extends StatelessWidget {
   const BigBOverlay({
     super.key, required this.side, required this.left, required this.onClose,
-    required this.minHeight, required this.child, this.wide = false,
+    required this.minHeight, required this.child, required this.width,
+    this.expanded = false, this.onExpand,
   });
 
-  final bool side, left, wide;
-  final double minHeight;
+  final bool side, left, expanded;
+  final double minHeight, width;
+  final VoidCallback? onExpand;
   final VoidCallback onClose;
   final Widget child;
 
@@ -194,23 +196,23 @@ class BigBOverlay extends StatelessWidget {
     final theme = Theme.of(context);
     return Stack(children: [
       Positioned.fill(child: ModalBarrier(
-        color: Colors.black.withValues(alpha: .22), dismissible: true,
+        color: Colors.black.withValues(alpha: .06), dismissible: true,
         onDismiss: onClose, semanticsLabel: '설정 닫기',
       )),
       Align(
-        alignment: side ? (left ? Alignment.centerLeft : Alignment.centerRight) : Alignment.bottomCenter,
+        alignment: side && !expanded ? (left ? Alignment.centerLeft : Alignment.centerRight) : Alignment.bottomCenter,
         child: TweenAnimationBuilder<double>(
           tween: Tween(begin: 1, end: 0), duration: motion, curve: Curves.easeOutCubic,
           builder: (_, position, content) => FractionalTranslation(
-            translation: side ? Offset(left ? -position : position, 0) : Offset(0, position),
+            translation: side && !expanded ? Offset(left ? -position : position, 0) : Offset(0, position),
             child: content,
           ),
           child: ConstrainedBox(
             constraints: BoxConstraints(
               minHeight: minHeight.clamp(0.0, box.maxHeight),
-              maxHeight: box.maxHeight,
-              minWidth: side ? math.min(box.maxWidth * .46, wide ? 620 : 400) : math.min(box.maxWidth, 640),
-              maxWidth: side ? math.min(box.maxWidth * .46, wide ? 620 : 400) : math.min(box.maxWidth, 640),
+              maxHeight: expanded || minHeight > 0 ? box.maxHeight : box.maxHeight * .85,
+              minWidth: width,
+              maxWidth: width,
             ),
             child: Material(
               key: const ValueKey('big-b'),
@@ -229,8 +231,10 @@ class BigBOverlay extends StatelessWidget {
                 child: Column(mainAxisSize: MainAxisSize.min, children: [
                   GestureDetector(
                     behavior: HitTestBehavior.opaque,
-                    onVerticalDragEnd: side ? null : (event) {
-                      if ((event.primaryVelocity ?? 0) > 140) onClose();
+                    onVerticalDragEnd: (event) {
+                      final velocity = event.primaryVelocity ?? 0;
+                      if (velocity > 140) onClose();
+                      if (velocity < -140 && !expanded) onExpand?.call();
                     },
                     onHorizontalDragEnd: !side ? null : (event) {
                       if ((event.primaryVelocity ?? 0) * (left ? -1 : 1) > 140) onClose();
