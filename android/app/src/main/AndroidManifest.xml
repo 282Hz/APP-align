@@ -3,6 +3,15 @@
         android:label="Align Notes"
         android:name="${applicationName}"
         android:icon="@drawable/ic_align">
+        <provider
+            android:name=".AlignCameraFileProvider"
+            android:authorities="${applicationId}.align_camera"
+            android:exported="false"
+            android:grantUriPermissions="true">
+            <meta-data
+                android:name="android.support.FILE_PROVIDER_PATHS"
+                android:resource="@xml/align_camera_paths" />
+        </provider>
         <activity
             android:name=".MainActivity"
             android:exported="true"

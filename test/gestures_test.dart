@@ -122,7 +122,7 @@ void main(){
   testWidgets('notes, animations and presentation controls render without covering script',(tester)async{
     final c=WorkspaceController(WorkspaceData());final d=c.addDocument('Presentation');c.state('bVisible',false);
     final o=PageObject(text:'Presentation',fontSize:36);d.pages.single.objects.add(o);d.pages.single.script='발표 대본은 자료와 독립적으로 스크롤합니다.';d.pages.single.effects.add(PageEffect(objectId:o.id,kind:EffectKind.fade));
-    await setup(tester,c);await tester.tap(find.byTooltip('발표'));await tester.pumpAndSettle();await captureReview(tester,'presentation');
+    await setup(tester,c);await tester.tap(find.byTooltip('보기'));await tester.pumpAndSettle();await tester.tap(find.byTooltip('발표'));await tester.pumpAndSettle();await tester.tap(find.byTooltip('시작'));await tester.pumpAndSettle();await captureReview(tester,'presentation');
     await tester.tap(find.byTooltip('대본'));await tester.pumpAndSettle();await captureReview(tester,'presentation-notes');
     await tester.tapAt(const Offset(1100,350));await tester.pumpAndSettle();expect(tester.takeException(),isNull);
     await tester.tap(find.byTooltip('레이저'));await tester.pumpAndSettle();await captureReview(tester,'presentation-laser');

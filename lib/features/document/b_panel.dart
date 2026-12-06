@@ -14,6 +14,7 @@ class BPanel extends StatefulWidget {
   final PdfService? pdf;
   final VoidCallback onImport;
   final VoidCallback onClose;
+  final VoidCallback onNewPage, onPageSettings;
   final bool showScript;
   final void Function(List<NotePage>) onExtract;
   const BPanel({
@@ -21,6 +22,8 @@ class BPanel extends StatefulWidget {
     required this.controller,
     required this.onImport,
     required this.onClose,
+    required this.onNewPage,
+    required this.onPageSettings,
     this.showScript = false,
     required this.onExtract,
     this.pdf,
@@ -52,28 +55,6 @@ class _BPanelState extends State<BPanel> {
       clipBehavior: Clip.antiAlias,
       child: Column(
         children: [
-          Center(
-            child: GestureDetector(
-              behavior: HitTestBehavior.opaque,
-              onVerticalDragEnd: (event) {
-                if ((event.primaryVelocity ?? 0) > 120) widget.onClose();
-              },
-              child: SizedBox(
-                width: 80,
-                height: 15,
-                child: Center(
-                  child: Container(
-                    width: 26,
-                    height: 3,
-                    decoration: BoxDecoration(
-                      color: Theme.of(context).colorScheme.outlineVariant,
-                      borderRadius: BorderRadius.circular(2),
-                    ),
-                  ),
-                ),
-              ),
-            ),
-          ),
           Padding(
             padding: const EdgeInsets.only(left: 12),
             child: Row(
@@ -83,7 +64,7 @@ class _BPanelState extends State<BPanel> {
                     script
                         ? '대본'
                         : isDoc
-                        ? '문서 관리'
+                        ? '페이지 편집'
                         : '폴더 관리',
                   ),
                 ),
@@ -106,6 +87,10 @@ class _BPanelState extends State<BPanel> {
                 scrollDirection: Axis.horizontal,
                 child: Row(
                   children: [
+                    ToolButton(label: '새 페이지', icon: Icons.add, onTap: c.locked ? null : widget.onNewPage),
+                    ToolButton(label: '페이지 설정', icon: Icons.tune, onTap: c.locked ? null : widget.onPageSettings),
+                    ToolButton(label: '책갈피', icon: Icons.bookmark_outline,
+                      onTap: c.locked ? null : () => _pageMenu(c.page!)),
                     ToolButton(
                       label: 'PDF 삽입 · 병합',
                       icon: Icons.playlist_add,

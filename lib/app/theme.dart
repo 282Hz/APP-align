@@ -20,15 +20,15 @@ const baseColors = <int>[
   0xffb09180,
   0xffffffff,
 ];
-const alignGold = Color(0xfff1e18a);
+const alignGold = Color(0xffc4a76b);
 const motion = Duration(milliseconds: 220);
 ThemeData alignTheme(bool dark) {
   final scheme = ColorScheme.fromSeed(
     seedColor: alignGold,
     brightness: dark ? Brightness.dark : Brightness.light,
-    primary: dark ? alignGold : const Color(0xff6e5900),
+    primary: dark ? alignGold : const Color(0xff785e33),
     onPrimary: dark ? const Color(0xff242424) : Colors.white,
-    surface: dark ? const Color(0xff303030) : const Color(0xfffffdf7),
+    surface: dark ? const Color(0xff303030) : const Color(0xfffcfaf5),
     onSurface: dark ? const Color(0xffe5e5e5) : const Color(0xff292721),
   );
   return ThemeData(
@@ -36,7 +36,7 @@ ThemeData alignTheme(bool dark) {
     colorScheme: scheme,
     scaffoldBackgroundColor: dark
         ? const Color(0xff242424)
-        : const Color(0xfff6f5f0),
+        : const Color(0xfff1eee6),
     fontFamilyFallback: const [
       'Malgun Gothic',
       'Noto Sans CJK KR',
@@ -55,7 +55,7 @@ ThemeData alignTheme(bool dark) {
     ),
     filledButtonTheme: FilledButtonThemeData(
       style: FilledButton.styleFrom(
-        backgroundColor: photoYellow,
+        backgroundColor: alignGold,
         foregroundColor: graphite,
         minimumSize: const Size(48, 48),
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),

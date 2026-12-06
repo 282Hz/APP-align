@@ -87,3 +87,110 @@ class ToolSizing extends InheritedWidget {
   static double of(BuildContext context)=>context.dependOnInheritedWidgetOfExactType<ToolSizing>()?.size??48;
   @override bool updateShouldNotify(covariant ToolSizing oldWidget)=>oldWidget.size!=size;
 }
+
+/// Keeps the document and its toolbar laid out while intercepting interaction.
+class BigBOverlay extends StatelessWidget {
+  const BigBOverlay({
+    super.key, required this.side, required this.left, required this.onClose,
+    required this.minHeight, required this.child, this.wide = false,
+  });
+
+  final bool side, left, wide;
+  final double minHeight;
+  final VoidCallback onClose;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) => LayoutBuilder(builder: (context, box) {
+    final theme = Theme.of(context);
+    return Stack(children: [
+      Positioned.fill(child: ModalBarrier(
+        color: Colors.black.withValues(alpha: .17), dismissible: true,
+        onDismiss: onClose, semanticsLabel: '설정 닫기',
+      )),
+      Align(
+        alignment: side ? (left ? Alignment.centerLeft : Alignment.centerRight) : Alignment.bottomCenter,
+        child: TweenAnimationBuilder<double>(
+          tween: Tween(begin: 1, end: 0), duration: motion, curve: Curves.easeOutCubic,
+          builder: (_, position, content) => FractionalTranslation(
+            translation: side ? Offset(left ? -position : position, 0) : Offset(0, position),
+            child: content,
+          ),
+          child: ConstrainedBox(
+            constraints: BoxConstraints(
+              minHeight: minHeight.clamp(0.0, box.maxHeight),
+              maxHeight: box.maxHeight,
+              minWidth: side ? 0 : math.min(box.maxWidth, 640),
+              maxWidth: side ? math.min(box.maxWidth, wide ? 620 : 380) : math.min(box.maxWidth, 640),
+            ),
+            child: Material(
+              key: const ValueKey('big-b'),
+              color: theme.colorScheme.surface,
+              clipBehavior: Clip.antiAlias,
+              shape: RoundedRectangleBorder(
+                side: BorderSide(color: theme.colorScheme.outlineVariant),
+                borderRadius: const BorderRadius.all(Radius.circular(10)),
+              ),
+              child: FocusScope(
+                autofocus: true,
+                child: Column(mainAxisSize: MainAxisSize.min, children: [
+                  GestureDetector(
+                    behavior: HitTestBehavior.opaque,
+                    onVerticalDragEnd: side ? null : (event) {
+                      if ((event.primaryVelocity ?? 0) > 140) onClose();
+                    },
+                    onHorizontalDragEnd: !side ? null : (event) {
+                      if ((event.primaryVelocity ?? 0) * (left ? -1 : 1) > 140) onClose();
+                    },
+                    child: SizedBox(height: 16, width: 88, child: Center(child: Container(
+                      height: 3, width: 28,
+                      decoration: BoxDecoration(color: theme.colorScheme.outlineVariant,
+                        borderRadius: BorderRadius.circular(2)),
+                    ))),
+                  ),
+                  Flexible(child: child),
+                ]),
+              ),
+            ),
+          ),
+        ),
+      ),
+    ]);
+  });
+}
+
+Future<T?> leftPanel<T>(BuildContext context, String title, Widget Function(BuildContext) builder) =>
+  Navigator.of(context).push<T>(PageRouteBuilder<T>(
+    opaque: false,
+    barrierDismissible: true,
+    barrierLabel: MaterialLocalizations.of(context).modalBarrierDismissLabel,
+    barrierColor: Colors.black26,
+    transitionDuration: motion,
+    reverseTransitionDuration: motion,
+    pageBuilder: (context, _, _) => Align(
+      alignment: Alignment.centerLeft,
+      child: SizedBox(width: math.min(340, MediaQuery.sizeOf(context).width * .86),
+        child: Material(color: Theme.of(context).colorScheme.surface, child: SafeArea(
+          child: Column(children: [
+            ListTile(title: Text(title), trailing: IconButton(
+              tooltip: '닫기', onPressed: () => Navigator.pop(context), icon: const Icon(Icons.close))),
+            Expanded(child: ListView(padding: EdgeInsets.zero, children: [builder(context)])),
+          ]),
+        )),
+      ),
+    ),
+    transitionsBuilder: (_, animation, _, child) => SlideTransition(
+      position: Tween(begin: const Offset(-1, 0), end: Offset.zero)
+        .chain(CurveTween(curve: Curves.easeOutCubic)).animate(animation),
+      child: child,
+    ),
+  ));
+
+Future<T?> contextMenu<T>(BuildContext context, Offset anchor, List<PopupMenuEntry<T>> entries) {
+  final overlay = Navigator.of(context).overlay!.context.findRenderObject()! as RenderBox;
+  final local = overlay.globalToLocal(anchor);
+  return showMenu<T>(context: context,
+    position: RelativeRect.fromSize(Rect.fromLTWH(local.dx, local.dy, 0, 0), overlay.size),
+    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+    elevation: 3, menuPadding: const EdgeInsets.symmetric(vertical: 3), items: entries);
+}

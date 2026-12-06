@@ -21,7 +21,7 @@ class _PresentationViewState extends State<PresentationView> {
   @override void initState(){super.initState();index=c.pageIndex();ratio=(c.session['scriptRatio'] as num?)?.toDouble()?? .35;_schedule();}
   void _show(){hide?.cancel();setState(()=>chrome=true);hide=Timer(const Duration(seconds:3),(){if(mounted)setState(()=>chrome=false);});}
   void _schedule(){automatic?.cancel();final effects=c.active!.pages[index].effects;
-    if(step<effects.length&&effects[step].automatic)automatic=Timer(const Duration(milliseconds:650),next);}
+    if(step<effects.length&&effects[step].automatic)automatic=Timer(Duration(milliseconds:effects[step].milliseconds),next);}
   void next(){setState((){final page=c.active!.pages[index];if(step<page.effects.length){step++;}
     else if(index<c.active!.pages.length-1){index++;step=0;c.setPage(index);}});_schedule();}
   void previous(){automatic?.cancel();setState((){if(step>0){step--;}else if(index>0){index--;step=c.active!.pages[index].effects.length;c.setPage(index);}});}
@@ -34,7 +34,8 @@ class _PresentationViewState extends State<PresentationView> {
       child:RotatedBox(quarterTurns:page.quarterTurns,child:AnimatedSwitcher(duration:const Duration(milliseconds:250),child:PageSurface(key:ValueKey(page.id),
         controller:c,documentId:doc.id,pageId:page.id,pdf:widget.pdf,presenting:true,effectStep:step)))))));
     Widget script=Material(color:Theme.of(context).colorScheme.surface,child:SingleChildScrollView(padding:const EdgeInsets.all(24),
-      child:SelectableText(page.script,style:const TextStyle(fontSize:20,height:1.65))));
+      child:SelectableText(page.script,style:TextStyle(
+        fontSize: [16.0, 20.0, 26.0][((c.settings['scriptTextSize'] as int?) ?? 1).clamp(0, 2)], height: 1.65))));
     return Focus(autofocus:true,onKeyEvent:(node,event){if(event is! KeyDownEvent)return KeyEventResult.ignored;
       if(event.logicalKey==LogicalKeyboardKey.escape){widget.onExit();return KeyEventResult.handled;}
       if([LogicalKeyboardKey.arrowRight,LogicalKeyboardKey.space,LogicalKeyboardKey.pageDown].contains(event.logicalKey)){next();return KeyEventResult.handled;}
@@ -52,9 +53,16 @@ class _PresentationViewState extends State<PresentationView> {
           child:IgnorePointer(ignoring:!chrome,child:Row(mainAxisSize:MainAxisSize.min,children:[
           ToolButton(label:'발표 종료',icon:Icons.close,onTap:widget.onExit),const SizedBox(width:6),
           ToolButton(label:'레이저',icon:Icons.gesture,selected:c.laser,onTap:()=>c.state('laser',!c.laser),onLongPress:()=>laserSettings(context,c)),const SizedBox(width:6),
-          ToolButton(label:'대본',icon:Icons.notes,selected:showScript,onTap:()=>c.state('presentScript',!showScript)),
+          ToolButton(label:'대본',icon:Icons.notes,selected:showScript,onTap:()=>c.state('presentScript',!showScript),
+            onLongPress: () async {
+              final selection = await panel<int>(context, '대본 글자 크기', (context) => Wrap(spacing: 8,
+                children: [for (final (index, label) in ['작게', '보통', '크게'].indexed)
+                  ChoiceChip(label: Text(label), selected: (c.settings['scriptTextSize'] ?? 1) == index,
+                    onSelected: (_) => Navigator.pop(context, index))]));
+              if (selection != null && mounted) c.setting('scriptTextSize', selection);
+            }),
         ])))),
-        if(c.laser)...[Positioned(left:showScript&&!c.leftHand?box.maxWidth*ratio+16:8,top:box.maxHeight/2-24,child:ToolButton(label:'이전',icon:Icons.chevron_left,onTap:previous)),
+        if(chrome)...[Positioned(left:showScript&&!c.leftHand?box.maxWidth*ratio+16:8,top:box.maxHeight/2-24,child:ToolButton(label:'이전',icon:Icons.chevron_left,onTap:previous)),
           Positioned(right:showScript&&c.leftHand?box.maxWidth*ratio+16:8,top:box.maxHeight/2-24,child:ToolButton(label:'다음',icon:Icons.chevron_right,onTap:next))],
         if(!chrome)Positioned(bottom:0,left:0,right:0,height:24,child:GestureDetector(behavior:HitTestBehavior.translucent,onTap:_show,onVerticalDragStart:(_)=>_show())),
       ]))));

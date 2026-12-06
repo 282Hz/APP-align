@@ -84,15 +84,24 @@ class PdfAnnotations {
     }
     update(pageId,inject(dictionary,'/Annots [$existing ${annotations.map(ref).join(' ')}]'));
   }
-  void addBackground(int pageId,NotePage page) {
-    if(page.background==BackgroundKind.blank)return;
+  void addBackground(int pageId,NotePage page, {GridPreset? grid}) {
+    if(page.background==BackgroundKind.blank && grid == null)return;
     final h=page.height,w=page.width,b=StringBuffer('q .75 .82 .86 RG .5 w\n');
     if(page.background==BackgroundKind.dotted){for(var x=22.0;x<w;x+=22)for(var y=22.0;y<h;y+=22)b.writeln('$x ${h-y} 1 1 re f');}
-    else{
+    else if (page.background != BackgroundKind.blank) {
       for(var y=44.0;y<h-20;y+=22)b.writeln('20 ${h-y} m ${w-20} ${h-y} l S');
       if(page.background==BackgroundKind.grid)for(var x=22.0;x<w;x+=22)b.writeln('$x 20 m $x ${h-20} l S');
       if(page.background==BackgroundKind.cornell)b.writeln('${w*.25} 100 m ${w*.25} ${h-20} l S 20 100 m ${w-20} 100 l S');
-    }b.write('Q');
+    }
+    if (grid != null) {
+      final step = grid.mm * 72 / 25.4;
+      b.writeln('.75 .71 .64 RG .4 w');
+      for (var y = step; y < h; y += step) { b.writeln('0 ${h - y} m $w ${h - y} l S'); }
+      if (grid.square) {
+        for (var x = step; x < w; x += step) { b.writeln('$x 0 m $x $h l S'); }
+      }
+    }
+    b.write('Q');
     final content=stream('',latin1.encode(b.toString()));
     var dictionary=object(pageId);final existing=RegExp(r'/Contents\s*(\[[^\]]*\]|\d+\s+\d+\s+R)',dotAll:true).firstMatch(dictionary);
     final previous=existing?.group(1)?.replaceAll('[','').replaceAll(']','')??'';

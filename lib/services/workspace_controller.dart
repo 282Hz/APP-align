@@ -37,6 +37,25 @@ class WorkspaceController extends ChangeNotifier {
   bool get laser=>session['laser']==true;
   bool get guides=>settings['guides']==true;
   String get shape=>settings['shape']??'rectangle';
+  GridPreset? gridFor(String documentId) {
+    final value = (session['documentGrids'] as Map?)?[documentId];
+    return GridPreset.values.where((preset) => preset.name == value).firstOrNull;
+  }
+
+  void applyGrid(GridPreset preset, Iterable<String> documentIds) {
+    final grids = session['documentGrids'] ??= <String, dynamic>{};
+    for (final id in documentIds.where(data.documents.containsKey)) {
+      grids[id] = preset.name;
+    }
+    settings['recentGrid'] = preset.name;
+    changed();
+  }
+
+  void hideGrid(String documentId) {
+    (session['documentGrids'] as Map?)?.remove(documentId);
+    changed();
+  }
+
   int pageIndex([String? doc]) {
     final d=data.documents[doc??activeId];
     if(d==null)return 0;
@@ -112,8 +131,20 @@ class WorkspaceController extends ChangeNotifier {
     changed();
   }
   List<ToolPreset> get presets=>(settings['presets'] as List? ?? []).map((v)=>ToolPreset.fromJson(Map<String,dynamic>.from(v))).toList();
+  static const _presetKeys = {
+    InkTool.pen: ['penPressure', 'autoUnderline'],
+    InkTool.highlighter: ['highlightOpacity'],
+    InkTool.shape: ['shape', 'shapeFill', 'shapeStroke'],
+  };
+
+  ToolPreset get currentPreset {
+    final keys = _presetKeys[toolGroup(tool)] ?? const [];
+    return ToolPreset(tool, color, width,
+      options: {for (final key in keys) if (settings[key] != null) key: settings[key]});
+  }
+
   void rememberTool() {
-    final p=ToolPreset(tool,color,width),all=presets;
+    final p=currentPreset,all=presets;
     final old=all.where((v)=>v.key==p.key).firstOrNull;
     if(old!=null)p.favorite=old.favorite;
     all.removeWhere((v)=>v.key==p.key);
@@ -127,7 +158,24 @@ class WorkspaceController extends ChangeNotifier {
     if(found==null){p.favorite=true;all.insert(0,p);}else{found.favorite=!found.favorite;}
     settings['presets']=all.map((v)=>v.toJson()).toList();changed();
   }
-  void usePreset(ToolPreset p){setTool(p.tool);settings.addAll({'tool':p.tool.name,'color':p.color,'width':p.width});changed();}
+  void usePreset(ToolPreset preset) {
+    setTool(preset.tool);
+    for (final key in _presetKeys[toolGroup(preset.tool)] ?? const []) {
+      settings.remove(key);
+    }
+    settings.addAll({
+      'color': preset.color, 'width': preset.width, ...preset.options,
+    });
+    rememberTool();
+  }
+
+  void reorderTab(String id, String before) {
+    final ordered = tabs;
+    if (id == before || !ordered.contains(id) || !ordered.contains(before)) return;
+    ordered.remove(id);
+    ordered.insert(ordered.indexOf(before), id);
+    state('tabs', ordered);
+  }
   void openDocument(String id) {
     if(!data.documents.containsKey(id))return;
     final list=tabs;
@@ -158,9 +206,60 @@ class WorkspaceController extends ChangeNotifier {
     changed();
   }
   void reparent(String id,String? target){if(canReparent(id,target)){node(id)!.parentId=target;changed();}}
-  final List<Json> _mapUndo=[];
-  void checkpointMap() {_mapUndo.add({'nodes':data.nodes.map((n)=>n.toJson()).toList()});if(_mapUndo.length>20)_mapUndo.removeAt(0);}
-  void undoMap(){if(_mapUndo.isEmpty)return;data.nodes=(_mapUndo.removeLast()['nodes'] as List).map((v)=>WorkspaceNode.fromJson(v)).toList();changed();}
+  final _mapUndo = <({List<Json> nodes, Map<String, NoteDocument> documents})>[];
+  final _mapOwnedDocuments = <String>{};
+  final _mapRedo = <({List<Json> nodes, Map<String, NoteDocument> documents})>[];
+
+  ({List<Json> nodes, Map<String, NoteDocument> documents}) _mapSnapshot() => (
+    nodes: data.nodes.map((node) => node.toJson()).toList(),
+    documents: Map.of(data.documents),
+  );
+
+  bool get canUndoMap => _mapUndo.isNotEmpty;
+  bool get canRedoMap => _mapRedo.isNotEmpty;
+
+  void checkpointMap() {
+    _mapUndo.add(_mapSnapshot());
+    if (_mapUndo.length > 20) _mapUndo.removeAt(0);
+    _mapRedo.clear();
+  }
+
+  void undoMap() => _restoreMap(_mapUndo, _mapRedo);
+  void redoMap() => _restoreMap(_mapRedo, _mapUndo);
+
+  void _restoreMap(
+    List<({List<Json> nodes, Map<String, NoteDocument> documents})> from,
+    List<({List<Json> nodes, Map<String, NoteDocument> documents})> to,
+  ) {
+    if (from.isEmpty) return;
+    to.add(_mapSnapshot());
+    final snapshot = from.removeLast();
+    final nodes = snapshot.nodes.map(WorkspaceNode.fromJson).toList();
+    final restored = nodes.map((node) => node.documentId).whereType<String>().toSet();
+    final laterDocuments = data.nodes.where((node) =>
+      node.documentId != null && !_mapOwnedDocuments.contains(node.documentId) && !snapshot.documents.containsKey(node.documentId)).toList();
+    for (final node in laterDocuments) {
+      if (!restored.contains(node.documentId)) {
+        nodes.add(node..parentId = nodes.any((other) => other.id == node.parentId) ? node.parentId : null);
+      }
+    }
+    for (final id in data.documents.keys.toList()) {
+      if (!restored.contains(id) && !laterDocuments.any((node) => node.documentId == id)) {
+        closeDocument(id);
+        data.documents.remove(id);
+      }
+    }
+    data.nodes = nodes;
+    for (final node in nodes.where((node) => !node.isFolder)) {
+      final id = node.documentId!;
+      final doc = data.documents[id] ?? snapshot.documents[id];
+      if (doc != null) {
+        doc.title = node.name;
+        data.documents[id] = doc;
+      }
+    }
+    changed();
+  }
   void autoLayout(String id) {
     final parent=node(id);if(parent==null)return;
     checkpointMap();final direct=children(id);
@@ -170,9 +269,9 @@ class WorkspaceController extends ChangeNotifier {
     }
     changed();
   }
-  WorkspaceNode addFolder(String name,{NodeShape shape=NodeShape.folder,int color=0xfff2d34f,List<String>? tags,String? parent}) {
+  WorkspaceNode addFolder(String name,{NodeShape shape=NodeShape.folder,int color=0xfff2d34f,List<String>? tags,String? parent,String emoji=''}) {
     final p=parent??folderId;final base=node(p)?.position??const Offset(500,450);
-    final n=WorkspaceNode(name:name,parentId:p,shape:shape,color:color,tags:tags,
+    final n=WorkspaceNode(name:name,parentId:p,shape:shape,color:color,tags:tags,emoji:emoji,
       x:base.dx+(p==null?0:240),y:base.dy+children(p).length*140);
     data.nodes.add(n);changed();return n;
   }
