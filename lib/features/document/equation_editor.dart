@@ -41,14 +41,24 @@ class _EquationEditor extends StatefulWidget {
 
 class _EquationEditorState extends State<_EquationEditor> {
   static const _templates = [
-    ('분수', '□⁄□', r'\frac{□}{□}'),
-    ('제곱근', '√□', r'\sqrt{□}'),
-    ('위 첨자', 'xⁿ', r'^{□}'),
-    ('아래 첨자', 'xₙ', r'_{□}'),
-    ('합', '∑', r'\sum_{□}^{□} '),
-    ('적분', '∫', r'\int_{□}^{□} '),
-    ('극한', 'lim', r'\lim_{□\to□} '),
-    ('행렬', '▦', r'\begin{pmatrix}□ & □ \\ □ & □\end{pmatrix}'),
+    ('분수', r'\frac{\square}{\square}', r'\frac{□}{□}'),
+    ('제곱근', r'\sqrt{\square}', r'\sqrt{□}'),
+    ('위 첨자', r'x^n', r'^{□}'),
+    ('아래 첨자', r'x_n', r'_{□}'),
+    ('합', r'\sum', r'\sum_{□}^{□} '),
+    ('적분', r'\int', r'\int_{□}^{□} '),
+    ('극한', r'\lim', r'\lim_{□\to□} '),
+    ('행렬', r'\left(\begin{smallmatrix}a&b\\c&d\end{smallmatrix}\right)',
+      r'\begin{pmatrix}□ & □ \\ □ & □\end{pmatrix}'),
+  ];
+
+  late final _templateIcons = [
+    for (final (_, symbol, _) in _templates)
+      Math.tex(
+        symbol,
+        textStyle: const TextStyle(fontSize: 18),
+        onErrorFallback: (_) => const Text('행렬'),
+      ),
   ];
 
   final _captureKey = GlobalKey();
@@ -128,19 +138,22 @@ class _EquationEditorState extends State<_EquationEditor> {
       text: updated,
       selection: slot < 0
           ? TextSelection.collapsed(offset: start + value.length)
-          : TextSelection(baseOffset: start + slot, extentOffset: start + slot + 1),
+          : TextSelection(
+              baseOffset: start + slot,
+              extentOffset: start + slot + 1,
+            ),
     );
     _focus.requestFocus();
   }
 
   void _insertTemplate(String template) {
     final selection = _input.selection;
-    final content = selection.isValid
-        ? selection.textInside(_input.text)
-        : '';
+    final content = selection.isValid ? selection.textInside(_input.text) : '';
     final fill = content == equationPlaceholder ? '' : content;
     _replaceSelection(
-      fill.isEmpty ? template : template.replaceFirst(equationPlaceholder, fill),
+      fill.isEmpty
+          ? template
+          : template.replaceFirst(equationPlaceholder, fill),
       selectPlaceholder: true,
     );
   }
@@ -166,9 +179,8 @@ class _EquationEditorState extends State<_EquationEditor> {
     if (!mounted || _input.value != original || _saving) return;
     final text = data?.text;
     if (text == null || text.trim().isEmpty) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('복사한 수식 텍스트가 없어요.')),
-      );
+      ScaffoldMessenger.of(context)
+          .showSnackBar(const SnackBar(content: Text('복사한 수식 텍스트가 없어요.')));
       return;
     }
     _replaceSelection(text, original: original);
@@ -182,16 +194,20 @@ class _EquationEditorState extends State<_EquationEditor> {
       await WidgetsBinding.instance.endOfFrame;
       if (!mounted || ModalRoute.of(context)?.isCurrent != true) return;
       final boundary = _captureKey.currentContext?.findRenderObject();
-      if (boundary is! RenderRepaintBoundary || boundary.size.width <= 4 ||
+      if (boundary is! RenderRepaintBoundary ||
+          boundary.size.width <= 4 ||
           boundary.size.height <= 4) {
         setState(() => _error = '미리 볼 수 있는 수식을 입력해 주세요.');
         return;
       }
       final size = boundary.size;
-      final ratio = math.min(4.0, math.min(
-        4096 / size.longestSide,
-        math.sqrt(4000000 / (size.width * size.height)),
-      ));
+      final ratio = math.min(
+        4.0,
+        math.min(
+          4096 / size.longestSide,
+          math.sqrt(4000000 / (size.width * size.height)),
+        ),
+      );
       final image = await boundary.toImage(pixelRatio: ratio);
       try {
         final bytes = await image.toByteData(format: ui.ImageByteFormat.png);
@@ -199,7 +215,10 @@ class _EquationEditorState extends State<_EquationEditor> {
         if (bytes == null) throw StateError('Could not encode equation');
         Navigator.pop(context, (
           source: resultSource,
-          png: bytes.buffer.asUint8List(bytes.offsetInBytes, bytes.lengthInBytes),
+          png: bytes.buffer.asUint8List(
+            bytes.offsetInBytes,
+            bytes.lengthInBytes,
+          ),
           size: size,
         ));
       } finally {
@@ -238,7 +257,10 @@ class _EquationEditorState extends State<_EquationEditor> {
                   fit: BoxFit.scaleDown,
                   child: RepaintBoundary(
                     key: _captureKey,
-                    child: Padding(padding: const EdgeInsets.all(2), child: preview),
+                    child: Padding(
+                      padding: const EdgeInsets.all(2),
+                      child: preview,
+                    ),
                   ),
                 ),
         ),
@@ -251,7 +273,11 @@ class _EquationEditorState extends State<_EquationEditor> {
           enableSuggestions: false,
           minLines: 1,
           maxLines: 3,
-          style: const TextStyle(fontFamily: 'monospace'),
+          style: const TextStyle(
+            fontFamily: 'KaTeX_Typewriter',
+            package: 'flutter_math_fork',
+            fontFamilyFallback: ['monospace'],
+          ),
           decoration: InputDecoration(
             labelText: '수식 입력',
             hintText: '(a+b)/c',
@@ -265,42 +291,83 @@ class _EquationEditorState extends State<_EquationEditor> {
           ),
         ),
         const SizedBox(height: 4),
-        SingleChildScrollView(
-          scrollDirection: Axis.horizontal,
-          child: Row(children: [
-            for (final (name, label, source) in _templates)
-              Tooltip(
-                message: name,
-                excludeFromSemantics: true,
-                child: TextButton(
-                  style: TextButton.styleFrom(minimumSize: const Size(48, 48)),
-                  onPressed: _saving ? null : () => _insertTemplate(source),
-                  child: Semantics(
-                    label: name,
-                    child: ExcludeSemantics(child: Text(label)),
+        LayoutBuilder(
+          builder: (context, constraints) {
+            final columns = constraints.maxWidth >= 48 * _templates.length
+                ? _templates.length
+                : 4;
+            return Wrap(
+              children: [
+                for (final (index, (name, _, template)) in _templates.indexed)
+                  SizedBox(
+                    width: constraints.maxWidth / columns,
+                    child: Tooltip(
+                      message: name,
+                      excludeFromSemantics: true,
+                      child: TextButton(
+                        style: TextButton.styleFrom(
+                          minimumSize: const Size(0, 48),
+                          padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 3),
+                        ),
+                        onPressed:
+                            _saving ? null : () => _insertTemplate(template),
+                        child: Semantics(
+                          label: name,
+                          child: ExcludeSemantics(child: _templateIcons[index]),
+                        ),
+                      ),
+                    ),
                   ),
-                ),
-              ),
-          ]),
+              ],
+            );
+          },
         ),
         if (_showSymbols)
-          Wrap(children: [
-            for (final symbol in [
-              'α', 'β', 'γ', 'δ', 'ε', 'θ', 'λ', 'μ', 'π', 'ρ', 'σ', 'φ', 'ω',
-              'Δ', 'Ω', '×', '÷', '±', '≤', '≥', '≠', '≈', '∞', '∂', '∇', '→',
-            ])
-              TextButton(
-                style: TextButton.styleFrom(minimumSize: const Size(48, 48)),
-                onPressed: _saving ? null : () => _replaceSelection(symbol),
-                child: Text(symbol),
-              ),
-          ]),
+          Wrap(
+            children: [
+              for (final symbol in [
+                'α',
+                'β',
+                'γ',
+                'δ',
+                'ε',
+                'θ',
+                'λ',
+                'μ',
+                'π',
+                'ρ',
+                'σ',
+                'φ',
+                'ω',
+                'Δ',
+                'Ω',
+                '×',
+                '÷',
+                '±',
+                '≤',
+                '≥',
+                '≠',
+                '≈',
+                '∞',
+                '∂',
+                '∇',
+                '→',
+              ])
+                TextButton(
+                  style: TextButton.styleFrom(minimumSize: const Size(48, 48)),
+                  onPressed: _saving ? null : () => _replaceSelection(symbol),
+                  child: Text(symbol),
+                ),
+            ],
+          ),
         Wrap(
           alignment: WrapAlignment.spaceBetween,
           crossAxisAlignment: WrapCrossAlignment.center,
           children: [
             TextButton(
-              onPressed: _saving ? null : () => setState(() => _showSymbols = !_showSymbols),
+              onPressed: _saving
+                  ? null
+                  : () => setState(() => _showSymbols = !_showSymbols),
               child: Text(_showSymbols ? '기호 접기' : '기호 더보기'),
             ),
             if (hasSlots)
@@ -312,7 +379,13 @@ class _EquationEditorState extends State<_EquationEditor> {
               onPressed: preview == null || hasSlots || _saving || _tooLong
                   ? null
                   : _save,
-              child: Text(_saving ? '처리 중' : widget.source.isEmpty ? '삽입' : '적용'),
+              child: Text(
+                _saving
+                    ? '처리 중'
+                    : widget.source.isEmpty
+                    ? '삽입'
+                    : '적용',
+              ),
             ),
           ],
         ),
