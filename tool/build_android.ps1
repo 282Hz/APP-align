@@ -12,6 +12,23 @@ while (!$lock) {
     catch [IO.IOException] { if ([DateTime]::UtcNow -gt $deadline) { throw 'Android build is busy.' }; Start-Sleep -Seconds 5 }
 }
 try {
+    if ($env:GITHUB_ACTIONS -eq 'true' -and $env:RUNNER_TEMP) {
+        $sdkSource = $env:ANDROID_HOME
+        if (!$sdkSource) { $sdkSource = $env:ANDROID_SDK_ROOT }
+        if (!$sdkSource) { $sdkSource = 'C:\Users\User\AppData\Local\Android\Sdk' }
+        $sdkTarget = Join-Path (Split-Path -Parent $env:RUNNER_TEMP) 'align-android-sdk'
+        # Copy SDK contents without inheriting the interactive user's ACLs.
+        foreach ($component in @('licenses', 'platform-tools', 'platforms', 'build-tools', 'ndk\28.2.13676358')) {
+            $source = Join-Path $sdkSource $component
+            if (!(Test-Path -LiteralPath $source -PathType Container)) { continue }
+            $target = Join-Path $sdkTarget $component
+            & robocopy.exe $source $target /E /COPY:DAT /DCOPY:DA /XJ /R:2 /W:2 /NFL /NDL /NJH /NJS /NP
+            if ($LASTEXITCODE -ge 8) { throw "Could not stage Android SDK component $component ($LASTEXITCODE)." }
+        }
+        if (!(Test-Path -LiteralPath (Join-Path $sdkTarget 'platforms') -PathType Container)) { throw 'No Android SDK platforms were staged.' }
+        $env:ANDROID_HOME = $sdkTarget
+        $env:ANDROID_SDK_ROOT = $sdkTarget
+    }
     if (!$env:JAVA_HOME -and (Test-Path 'C:\Program Files\Android\Android Studio\jbr\bin\java.exe')) { $env:JAVA_HOME='C:\Program Files\Android\Android Studio\jbr' }
     if ($env:JAVA_HOME) { $env:PATH="$env:JAVA_HOME\bin;$env:PATH" }
     & dart tool/bootstrap.dart android
