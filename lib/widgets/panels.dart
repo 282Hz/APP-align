@@ -4,11 +4,11 @@ import '../app/theme.dart';
 import '../services/workspace_controller.dart';
 
 Future<T?> panel<T>(BuildContext context, String title, Widget Function(BuildContext) builder, {
-  Color? barrierColor,
+  Color? barrierColor, double maxWidth = 680,
 }) =>
   showModalBottomSheet<T>(context:context,isScrollControlled:true,useSafeArea:true,
     barrierColor: barrierColor ?? const Color(0x38000000),
-    constraints:const BoxConstraints(maxWidth:680),builder:(context)=>Padding(
+    constraints:BoxConstraints(maxWidth:maxWidth),builder:(context)=>Padding(
       padding:EdgeInsets.only(bottom:MediaQuery.viewInsetsOf(context).bottom),
       child:ConstrainedBox(constraints:BoxConstraints(maxHeight:MediaQuery.sizeOf(context).height*.88),
         child:Column(mainAxisSize:MainAxisSize.min,children:[

@@ -148,7 +148,7 @@ void main() {
       addTearDown(tester.view.resetPhysicalSize);
       addTearDown(tester.view.resetDevicePixelRatio);
       await mount(tester, c, const Size(412, 915));
-      await tester.tap(find.byTooltip('탭 추가'));
+      await tester.tap(find.byTooltip('탭 추가').hitTestable());
       await tester.pumpAndSettle();
       expect(c.inDocuments, isFalse);
       expect(original.pages, hasLength(2));
@@ -162,7 +162,7 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.byTooltip('참고창'), findsNothing);
       await captureReview(tester, 'document-add-actions');
-      final origin = tester.getCenter(find.text('Reference Sample').first);
+      final origin = tester.getCenter(find.byKey(ValueKey(('document-tab', other.id))));
       final destination = tester.getCenter(find.byKey(const ValueKey('document-viewport')));
       final drag = await tester.startGesture(origin);
       await tester.pump(const Duration(milliseconds: 500));
@@ -191,7 +191,7 @@ void main() {
       await tester.pumpAndSettle();
       final movedLocation = tester.getTopLeft(title);
       expect(movedLocation, isNot(originalLocation));
-      await tester.tap(find.text('Reference Sample').first);
+      await tester.tap(find.byKey(ValueKey(('document-tab', other.id))));
       await tester.pumpAndSettle();
       expect(c.activeId, other.id);
       expect(tester.getTopLeft(title), movedLocation);
@@ -206,7 +206,7 @@ void main() {
   );
 
   testWidgets(
-    'double-tap pen replaces the dock and restores it without shifting the page',
+    'pen settings replace the dock without shifting the page',
     (tester) async {
       final c = fixture(documents: true, dark: true);
       c.setTool(InkTool.hand);
@@ -223,9 +223,7 @@ void main() {
       expect(find.text('밑줄 자동 인식'), findsNothing);
       final document = find.byKey(const ValueKey('document-viewport'));
       final documentBounds = tester.getRect(document);
-      await tester.tap(pen);
-      await tester.pump(const Duration(milliseconds: 75));
-      await tester.tap(pen);
+      await tester.tap(find.byTooltip('도구 설정'));
       await tester.pumpAndSettle();
       expect(find.text('펜 설정'), findsOneWidget);
       final panel = find.byKey(const ValueKey('big-b'));
@@ -311,8 +309,8 @@ void main() {
     await tester.pumpAndSettle();
     final highlighter = find.byTooltip('형광펜');
     await tester.tap(highlighter);
-    await tester.pump(const Duration(milliseconds: 75));
-    await tester.tap(highlighter);
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('도구 설정'));
     await tester.pumpAndSettle();
     final panel = find.byKey(const ValueKey('big-b'));
     expect(tester.getRect(panel).left, 0);
@@ -339,11 +337,15 @@ void main() {
     await captureReview(tester, 'folder-emoji');
     await tester.enterText(find.byType(TextField).last, '현미경');
     await tester.pumpAndSettle();
-    await tester.tap(find.byTooltip('현미경 연구'));
+    await tester.tap(find.byKey(const ValueKey('emoji-🔬')));
     await tester.pumpAndSettle();
     await tester.enterText(find.byType(TextField).first, '연구');
-    await tester.tap(find.text('저장'));
+    await tester.tap(find.byTooltip('스틸 블루'));
     await tester.pumpAndSettle();
+    await tester.tap(find.text('생성'));
+    await tester.pumpAndSettle();
+    expect(c.data.nodes.single.folderColorArgb, 0xffa4b5c3);
+    expect(WorkspaceNode.fromJson(c.data.nodes.single.toJson()).folderColorArgb, 0xffa4b5c3);
     expect(c.data.nodes.single.name, '연구');
     expect(c.data.nodes.single.emoji, '🔬');
   });
@@ -351,7 +353,7 @@ void main() {
   testWidgets('phone dock and home keep every document tab reachable', (tester) async {
     final c = fixture(documents: true);
     final first = c.active!;
-    c.addDocument('Second note');
+    final second = c.addDocument('Second note');
     c.openDocument(first.id);
     addTearDown(c.dispose);
     addTearDown(tester.view.resetPhysicalSize);
@@ -376,7 +378,7 @@ void main() {
     await tester.tap(find.byTooltip('폴더 홈'));
     await tester.pumpAndSettle();
     expect(c.inDocuments, isFalse);
-    await tester.tap(find.text('Second note'));
+    await tester.tap(find.byKey(ValueKey(('document-tab', second.id))));
     await tester.pumpAndSettle();
     expect(c.active!.title, 'Second note');
     expect(c.inDocuments, isTrue);
@@ -442,8 +444,8 @@ void main() {
     Future<void> openTool(String label, String capture) async {
       final tool = find.byTooltip(label);
       await tester.tap(tool);
-      await tester.pump(const Duration(milliseconds: 75));
-      await tester.tap(tool);
+      await tester.pumpAndSettle();
+      await tester.tap(['펜', '형광펜', '도형'].contains(label) ? find.byTooltip('도구 설정') : tool);
       await tester.pumpAndSettle();
       expect(find.byKey(const ValueKey('big-b')), findsOneWidget);
       await captureReview(tester, capture);

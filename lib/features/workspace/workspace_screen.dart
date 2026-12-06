@@ -39,6 +39,9 @@ class _WorkspaceScreenState extends State<WorkspaceScreen> with WidgetsBindingOb
   final mapView = GlobalKey<MindmapViewState>();
   String folderCategory = 'add';
   bool pagesExpanded = false;
+  bool _slideForward = true;
+  static const _documentGroups = ['move', 'text', 'ink', 'insert', 'edit', 'view'];
+  static const _folderGroups = ['add', 'manage'];
   ({String? document, String? folder, Object? camera, Object? free})? newTabReturn;
   final documentViews = <String, GlobalKey<DocumentViewState>>{};
   bool presentationActions = false, includeGrid = false, includeInk = true, includeScript = false;
@@ -65,8 +68,7 @@ class _WorkspaceScreenState extends State<WorkspaceScreen> with WidgetsBindingOb
     builder: (context, _) {
       if (c.inDocuments) newTabReturn = null;
       return PopScope(
-      canPop: !searching && openPanel == null && !immersive && !presenting &&
-          newTabReturn == null && !c.inDocuments && c.folderId == null,
+      canPop: false,
       onPopInvokedWithResult: (didPop, _) {
         if (didPop) return;
         if (openPanel != null) {
@@ -87,6 +89,8 @@ class _WorkspaceScreenState extends State<WorkspaceScreen> with WidgetsBindingOb
           _cancelNewTab();
         } else if (c.inDocuments || c.folderId != null) {
           _openFolders(root: true);
+        } else {
+          _confirmExit();
         }
       },
       child: Scaffold(body: SafeArea(child: LayoutBuilder(builder: (context, viewport) {
@@ -180,6 +184,27 @@ class _WorkspaceScreenState extends State<WorkspaceScreen> with WidgetsBindingOb
       }))),
     );},
   );
+
+  bool _confirmingExit = false;
+
+  Future<void> _confirmExit() async {
+    if (_confirmingExit) return;
+    _confirmingExit = true;
+    try {
+      final approved = await showDialog<bool>(context: context, builder: (context) => AlertDialog(
+        title: const Text('앱을 종료할까요?'),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('취소')),
+          FilledButton(onPressed: () => Navigator.pop(context, true), child: const Text('종료')),
+        ],
+      ));
+      if (approved != true || !mounted) return;
+      await c.flush();
+      if (mounted && c.saveError == null) await SystemNavigator.pop();
+    } finally {
+      _confirmingExit = false;
+    }
+  }
 
   void _toggleSearch() {
     setState(() { searching = !searching; openPanel = null; pagesExpanded = false; });
@@ -295,9 +320,9 @@ class _WorkspaceScreenState extends State<WorkspaceScreen> with WidgetsBindingOb
             icon: Icon(Icons.folder_outlined, size: _layout.headerIcon)),
             active: !c.inDocuments && newTabReturn == null),
           const SizedBox(width: 4),
-          Expanded(child: ListView(scrollDirection: Axis.horizontal, children: [
+          Flexible(child: ListView(shrinkWrap: true, scrollDirection: Axis.horizontal, children: [
             for (final id in c.tabs)
-              Padding(padding: const EdgeInsets.only(right: 4), child: DragTarget<String>(
+              Padding(key: ValueKey(('document-tab', id)), padding: const EdgeInsets.only(right: 4), child: DragTarget<String>(
                 onWillAcceptWithDetails: (details) => details.data != id && c.tabs.contains(details.data),
                 onAcceptWithDetails: (details) => c.reorderTab(details.data, id),
                 builder: (context, candidates, _) => LongPressDraggable<String>(
@@ -322,14 +347,14 @@ class _WorkspaceScreenState extends State<WorkspaceScreen> with WidgetsBindingOb
                   ), active: c.inDocuments && c.activeId == id, candidate: candidates.isNotEmpty),
                 ),
               )),
-            if (newTabReturn != null)
-              frame(Row(children: [
-                const Padding(padding: EdgeInsets.only(left: 10), child: Text('새 탭')),
-                IconButton(tooltip: '새 탭 닫기', onPressed: _cancelNewTab, icon: const Icon(Icons.close, size: 16)),
-              ]), active: true)
-            else
-              IconButton(tooltip: '탭 추가', onPressed: _startNewTab, icon: const Icon(Icons.add, size: 20)),
           ])),
+          if (newTabReturn != null)
+            frame(Row(children: [
+              const Padding(padding: EdgeInsets.only(left: 10), child: Text('새 탭')),
+              IconButton(tooltip: '새 탭 닫기', onPressed: _cancelNewTab, icon: const Icon(Icons.close, size: 16)),
+            ]), active: true)
+          else
+            IconButton(tooltip: '탭 추가', onPressed: _startNewTab, icon: const Icon(Icons.add, size: 20)),
         ]),
       )),
     );
@@ -402,6 +427,7 @@ class _WorkspaceScreenState extends State<WorkspaceScreen> with WidgetsBindingOb
   void _selectCategory(String value) {
     setState(() {
       openPanel = null;
+      _slideForward = _documentGroups.indexOf(value) >= _documentGroups.indexOf(category ?? 'move');
       presentationActions = false;
       toolChosen = false;
     });
@@ -425,13 +451,41 @@ class _WorkspaceScreenState extends State<WorkspaceScreen> with WidgetsBindingOb
       ? selected : c.lastTool(group));
   }
 
+  void _browseGroup(int direction, bool folders) {
+    final groups = folders ? _folderGroups : _documentGroups;
+    final index = groups.indexOf(folders ? folderCategory : category ?? 'move') + direction;
+    if (index < 0 || index >= groups.length) return;
+    setState(() {
+      _slideForward = direction > 0;
+      presentationActions = false;
+      toolChosen = false;
+      if (folders) folderCategory = groups[index];
+    });
+    if (!folders) c.state('toolCategory', groups[index]);
+  }
+
+  Widget _slideToolStrip(Widget child, {required bool side}) => AnimatedSwitcher(
+    duration: const Duration(milliseconds: 175),
+    transitionBuilder: (child, animation) {
+      final offset = _slideForward ? .20 : -.20;
+      return ClipRect(child: SlideTransition(
+        position: Tween(begin: side ? Offset(0, offset) : Offset(offset, 0), end: Offset.zero)
+          .animate(CurvedAnimation(parent: animation, curve: Curves.easeOutCubic)),
+        child: FadeTransition(opacity: animation, child: child),
+      ));
+    },
+    child: child,
+  );
+
   Widget _toolRail(bool side) {
     final folders = !c.inDocuments;
     final primary = <Widget>[
       if (folders)
         for (final (key, label) in const [('add', '추가'), ('manage', '관리')])
-          _miniButton(label, null, _layout.primary, () => setState(() => folderCategory = key),
-            selected: folderCategory == key, fillWidth: true)
+          _miniButton(label, null, _layout.primary, () => setState(() {
+            _slideForward = _folderGroups.indexOf(key) >= _folderGroups.indexOf(folderCategory);
+            folderCategory = key;
+          }), selected: folderCategory == key, fillWidth: true)
       else
         for (final (key, label) in const [
           ('move', '이동'), ('text', '글자'), ('ink', '필기'),
@@ -458,9 +512,12 @@ class _WorkspaceScreenState extends State<WorkspaceScreen> with WidgetsBindingOb
       final main = surface('primary-rail', SizedBox(width: _layout.cell,
         child: SingleChildScrollView(child: Column(children: primary))));
       final sub = surface('secondary-rail', SizedBox(width: _layout.cell,
-        child: AnimatedSwitcher(duration: motion,
-          child: SingleChildScrollView(key: ValueKey((folders, category, folderCategory)),
-            child: Column(children: secondary)))));
+        child: _slideToolStrip(_HorizontalToolStrip(
+          key: ValueKey((folders, category, folderCategory)),
+          storageKey: PageStorageKey(('vertical-tools', folders ? folderCategory : category)),
+          axis: Axis.vertical, onEdge: (direction) => _browseGroup(direction, folders),
+          contentWidth: size * secondary.length, children: secondary,
+        ), side: true)));
       final tracks = <Widget>[
         main,
         if (secondary.isNotEmpty) ...[SizedBox(width: _layout.gap), sub],
@@ -478,17 +535,18 @@ class _WorkspaceScreenState extends State<WorkspaceScreen> with WidgetsBindingOb
         return SizedBox(width: width, child: Column(mainAxisSize: MainAxisSize.min, children: [
           special,
           if (secondary.isNotEmpty) ...[
-            surface('secondary-dock', SizedBox(height: size,
-              child: AnimatedSwitcher(duration: motion, child: ScrollConfiguration(
+            surface('secondary-dock', SizedBox(width: double.infinity, height: size,
+              child: _slideToolStrip(ScrollConfiguration(
                 key: ValueKey(group),
                 behavior: const MaterialScrollBehavior().copyWith(scrollbars: false,
                   dragDevices: {PointerDeviceKind.touch, PointerDeviceKind.mouse, PointerDeviceKind.trackpad}),
                 child: _HorizontalToolStrip(
                   storageKey: PageStorageKey(('sub-tools', group)),
                   contentWidth: _layout.cell * secondary.length,
-                  children: [for (final button in secondary) SizedBox(width: _layout.cell, child: button)],
+                  onEdge: (direction) => _browseGroup(direction, folders),
+                  children: [for (final button in secondary) SizedBox(width: _layout.cell, child: Center(child: button))],
                 ),
-              )))),
+              ), side: false))),
             SizedBox(height: _layout.gap),
           ],
           surface('primary-dock', Row(key: const ValueKey('main-tools'),
@@ -499,26 +557,48 @@ class _WorkspaceScreenState extends State<WorkspaceScreen> with WidgetsBindingOb
   }
 
   List<Widget> _categoryTools(double size) {
-    Widget tool(String label, IconData icon, InkTool group) => _miniButton(label, icon, size,
-      () => _inkTool(group), onDoubleTap: () { _inkTool(group); _showPanel(group.name); },
-      selected: toolChosen && !c.laser && c.toolGroup(c.tool) == group, underline: true);
+    Widget tool(String label, IconData icon, InkTool group) {
+      final selected = toolChosen && !c.laser && c.toolGroup(c.tool) == group;
+      return _miniButton(label, icon, size, c.locked ? null : () {
+        if (group == InkTool.eraser && selected) {
+          _showPanel(group.name);
+        } else {
+          _inkTool(group);
+        }
+      }, selected: selected);
+    }
+    Widget select(String label, IconData icon, InkTool tool) => _miniButton(label, icon, size,
+      () {
+        if (c.tool == tool) {
+          _showPanel(tool.name);
+        } else {
+          _selectTool(tool);
+        }
+      }, selected: c.tool == tool);
     final unlocked = !c.locked;
     return switch (category) {
       'move' => [
-        _miniButton('올가미', Icons.gesture, size, () => _selectTool(InkTool.lasso), selected: c.tool == InkTool.lasso, underline: true),
-        _miniButton('사각 선택', Icons.select_all, size, () => _selectTool(InkTool.rectangleSelect), selected: c.tool == InkTool.rectangleSelect, underline: true),
+        select('올가미', Icons.gesture, InkTool.lasso),
+        select('사각 선택', Icons.select_all, InkTool.rectangleSelect),
 
       ],
       'text' => [
-        _miniButton('글자 입력', Icons.text_fields, size, unlocked ? () => _selectTool(InkTool.text) : null,
-          selected: c.tool == InkTool.text),
+        for (final (key, label, icon) in const [
+          ('textBold', '굵게', Icons.format_bold),
+          ('textItalic', '기울임', Icons.format_italic),
+          ('textUnderline', '밑줄', Icons.format_underlined),
+          ('textStrike', '취소선', Icons.format_strikethrough),
+        ]) TextFieldTapRegion(child: _miniButton(label, icon, size,
+          unlocked ? () => c.setting(key, c.settings[key] != true) : null, selected: c.settings[key] == true)),
+        _miniButton('글자 설정', Icons.text_fields, size, unlocked ? () => _showPanel('text-style') : null),
         _miniButton('글자 인식', Icons.document_scanner_outlined, size, _recognizePage),
       ],
       'ink' => [
         tool('펜', _penIcon(c.tool), InkTool.pen),
         tool('형광펜', Icons.border_color_outlined, InkTool.highlighter),
-        _miniButton('레이저', Icons.wb_sunny_outlined, size, () => c.state('laser', true),
-          onDoubleTap: () { c.state('laser', true); _showPanel('laser'); }, selected: c.laser, underline: true),
+        _miniButton('레이저', Icons.wb_sunny_outlined, size, () {
+          if (c.laser) { _showPanel('laser'); } else { c.state('laser', true); }
+        }, selected: c.laser),
         tool('지우개', Icons.auto_fix_normal, InkTool.eraser),
       ],
       'insert' => [
@@ -567,19 +647,10 @@ class _WorkspaceScreenState extends State<WorkspaceScreen> with WidgetsBindingOb
           (true, '획 지우기', Icons.gesture), (false, '영역 지우기', Icons.auto_fix_normal),
         ])
           action(label, icon, () => c.setting('wholeEraser', whole), selected: (c.settings['wholeEraser'] == true) == whole),
-      if (toolChosen && category == 'ink' && !c.laser &&
-          (group == InkTool.pen || group == InkTool.highlighter))
-        for (final preset in _visiblePresets(group))
-          _miniButton('${preset.width.toStringAsFixed(preset.width % 1 == 0 ? 0 : 1)} pt',
-            group == InkTool.highlighter ? Icons.border_color_outlined : _penIcon(preset.tool),
-            _layout.special, () => c.usePreset(preset), floating: true, tint: Color(preset.color),
-            selected: preset.key == c.currentPreset.key,
-            onLongPress: () => _showPanel(group.name)),
-      if (toolChosen && category == 'insert' && group == InkTool.shape) ...[
-        for (final (value, label, icon) in _shapeTypes.take(3))
-          action(label, icon, () => c.setting('shape', value), selected: c.shape == value),
-        action('자', Icons.straighten_outlined, () => c.setting('guides', !c.guides), selected: c.guides),
-      ],
+      if (toolChosen && !c.laser &&
+          (category == 'ink' && (group == InkTool.pen || group == InkTool.highlighter) ||
+           category == 'insert' && group == InkTool.shape))
+        ..._presetTabs(group, side),
       if (toolChosen && category == 'insert' && group == InkTool.figure) ...[
         if (Platform.isAndroid) action('촬영', Icons.photo_camera_outlined, () => _insertImage(camera: true)),
         action('갤러리', Icons.photo_library_outlined, () => _insertImage(gallery: true)),
@@ -609,18 +680,65 @@ class _WorkspaceScreenState extends State<WorkspaceScreen> with WidgetsBindingOb
     );
   }
 
-  List<ToolPreset> _visiblePresets(InkTool group) {
-    final defaults = group == InkTool.pen
-      ? [(0xff29333d, 2.2), (0xffb75e54, 3.0), (0xff547e96, 2.0), (0xff749782, 5.0)]
-      : [(0xfff2d34f, 12.0), (0xffdfa0b8, 12.0), (0xffa4c392, 10.0)];
-    final saved = c.presets.where((preset) => c.toolGroup(preset.tool) == group).toList()
-      ..sort((a, b) => (b.favorite ? 1 : 0).compareTo(a.favorite ? 1 : 0));
-    final presets = {for (final preset in [
-      ...saved,
-      for (final (color, width) in defaults) ToolPreset(group, color, width),
-      c.currentPreset,
-    ]) preset.key: preset};
-    return presets.values.toList();
+  List<Widget> _presetTabs(InkTool group, bool side) {
+    final styles = c.presets.where((preset) => c.toolGroup(preset.tool) == group).toList();
+    final favorites = styles.where((preset) => preset.favorite).toList();
+    final current = c.currentPreset;
+    final recent = {
+      if (styles.isEmpty) current.key: current,
+      for (final preset in styles.where((preset) => !preset.favorite).take(3)) preset.key: preset,
+    };
+    return [
+      _miniButton('도구 설정', Icons.tune, _layout.special, () => _showPanel(group.name), floating: true),
+      for (final preset in favorites) _presetButton(preset, group, side),
+      if (favorites.isNotEmpty && recent.isNotEmpty)
+        SizedBox(width: side ? _layout.special * .7 : 8, height: side ? 8 : _layout.special * .7,
+          child: Center(child: Container(width: side ? _layout.special * .7 : 1,
+            height: side ? 1 : _layout.special * .7, color: Theme.of(context).colorScheme.outline))),
+      for (final preset in recent.values) _presetButton(preset, group, side),
+    ];
+  }
+
+  Widget _presetButton(ToolPreset preset, InkTool group, bool side) {
+    final shape = preset.options['shape'] as String? ?? 'rectangle';
+    final shapeType = _shapeTypes.firstWhere((option) => option.$1 == shape, orElse: () => _shapeTypes.first);
+    final label = group == InkTool.shape ? shapeType.$2 :
+        '${preset.width.toStringAsFixed(preset.width % 1 == 0 ? 0 : 1)} pt';
+    final icon = switch (group) {
+      InkTool.highlighter => Icons.border_color_outlined,
+      InkTool.shape => shapeType.$3,
+      _ => _penIcon(preset.tool),
+    };
+    final scheme = Theme.of(context).colorScheme;
+    final star = Positioned(top: 0, right: 0, child: Material(
+      color: scheme.surface, shape: const CircleBorder(),
+      child: IconButton(
+        tooltip: preset.favorite ? '$label 즐겨찾기 해제' : '$label 즐겨찾기 추가',
+        constraints: const BoxConstraints.tightFor(width: 34, height: 34),
+        padding: EdgeInsets.zero,
+        icon: Icon(preset.favorite ? Icons.star : Icons.star_border, size: 21,
+          color: preset.favorite ? alignGold : scheme.onSurfaceVariant),
+        onPressed: () async {
+          if (preset.favorite && !await confirmDelete(context, '즐겨찾기를 해제할까요?')) return;
+          if (mounted) c.favorite(preset);
+        },
+      ),
+    ));
+    final button = Stack(clipBehavior: Clip.none, children: [
+      _miniButton(label, icon, _layout.special, () => c.usePreset(preset), floating: true,
+        tint: Color(preset.color), selected: preset.key == c.currentPreset.key),
+      star,
+    ]);
+    if (!preset.favorite) return button;
+    return DragTarget<ToolPreset>(
+      onWillAcceptWithDetails: (details) => details.data.key != preset.key,
+      onAcceptWithDetails: (details) => c.reorderPreset(details.data, preset),
+      builder: (context, _, _) => LongPressDraggable<ToolPreset>(
+        data: preset, axis: side ? Axis.vertical : Axis.horizontal,
+        feedback: Material(type: MaterialType.transparency, child: Text(label)),
+        child: button,
+      ),
+    );
   }
 
   static const _shapeTypes = [
@@ -695,6 +813,21 @@ class _WorkspaceScreenState extends State<WorkspaceScreen> with WidgetsBindingOb
         onNewPage: _newPage, onPageSettings: _pageSettings,
       ));
     }
+    if (name == InkTool.lasso.name || name == InkTool.rectangleSelect.name) {
+      return _details(name == InkTool.lasso.name ? '올가미 설정' : '사각 선택 설정',
+        SwitchListTile(contentPadding: EdgeInsets.zero, title: const Text('부분 선택된 개체 포함'),
+          value: c.settings['includePartialSelection'] != false,
+          onChanged: (value) => c.setting('includePartialSelection', value)));
+    }
+    if (name == 'text-style') return _details('글자 설정', Column(children: [
+      _slider('크기', number(c.settings['textSize'], 18), 8, 72,
+        (value) => c.setting('textSize', value), unit: 'pt'),
+      _swatches(_inkColors, c.settings['textColor'] as int? ?? c.color,
+        (value) => c.setting('textColor', value)),
+      _segments('정렬', c.settings['textAlign'] as String? ?? 'left',
+        const [('left', '왼쪽'), ('center', '가운데'), ('right', '오른쪽')],
+        (value) => c.setting('textAlign', value)),
+    ]));
     if (name == 'grid') return _gridPanel();
     if (name == 'laser') return _laserPanel();
     if (name == 'export') return _exportPanel();
@@ -793,51 +926,36 @@ class _WorkspaceScreenState extends State<WorkspaceScreen> with WidgetsBindingOb
 
   Future<void> _newDocument() async {
     final input = TextEditingController();
-    var paper = c.settings['defaultPaper'] as String? ?? 'A4';
-    var landscape = paper == '16:9';
-    var color = _paperColors.first;
-    var background = BackgroundKind.blank;
-    await panel<void>(context, '새 파일', (ctx) => StatefulBuilder(builder: (context, update) => Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-        TextField(controller: input, decoration: const InputDecoration(labelText: '파일 이름', hintText: '제목 없는 노트')),
-        const SizedBox(height: 8),
-        _segments('크기', paper, const [('유지', '원본'), ('A4', 'A4'), ('A5', 'A5'), ('16:9', '16:9')],
-          (value) => update(() { paper = value; landscape = value == '16:9'; })),
-        _segments('방향', landscape, const [(false, '세로'), (true, '가로')],
-          (value) => update(() => landscape = value)),
-        const Text('용지 색상', style: TextStyle(fontSize: 12)),
-        _swatches(_paperColors, color, (value) { if (context.mounted) update(() => color = value); }),
-        ExpansionTile(tilePadding: EdgeInsets.zero, dense: true, title: const Text('용지 옵션'), children: [
-          DropdownButtonFormField<BackgroundKind>(initialValue: background,
-            decoration: const InputDecoration(labelText: '용지 배경'),
-            items: [for (final kind in BackgroundKind.values)
-              DropdownMenuItem(value: kind, child: Text(backgroundNames[kind.index]))],
-            onChanged: (value) { if (value != null) update(() => background = value); }),
-        ]),
+    final title = await panel<String>(context, '새 파일', (ctx) => Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Icon(Icons.description_outlined, size: 68, color: Theme.of(ctx).colorScheme.outline),
+        const SizedBox(height: 12),
+        TextField(controller: input,
+          decoration: const InputDecoration(labelText: '파일 이름', hintText: '제목 없는 노트'),
+          onSubmitted: (value) => Navigator.pop(ctx, value.trim())),
+        const SizedBox(height: 12),
         Row(mainAxisAlignment: MainAxisAlignment.end, children: [
-          FilledButton.tonal(style: tonalActionStyle(context), onPressed: () => Navigator.pop(ctx), child: const Text('취소')),
-          const SizedBox(width: 7),
-          FilledButton(onPressed: () {
-            final size = _paperSize(paper, landscape);
-            final title = input.text.trim().isEmpty ? '제목 없는 노트' : input.text.trim();
-            c.addDocument(title, pages: [
-              NotePage(width: size.width, height: size.height, paperColor: color, background: background),
-            ]);
-            Navigator.pop(ctx);
-          }, child: const Text('만들기')),
+          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('취소')),
+          FilledButton(onPressed: () => Navigator.pop(ctx, input.text.trim()), child: const Text('생성')),
         ]),
       ],
-    )));
+    ), maxWidth: _layout.tablet ? 480 : 360);
     Future<void>.delayed(const Duration(milliseconds: 400), input.dispose);
+    if (!mounted || title == null) return;
+    final paper = c.settings['defaultPaper'] as String? ?? 'A4';
+    final size = _paperSize(paper, c.settings['defaultLandscape'] as bool? ?? (paper == '16:9'));
+    c.addDocument(title.isEmpty ? '제목 없는 노트' : title, pages: [
+      NotePage(width: size.width, height: size.height, paperColor: c.settings['defaultPaperColor'] as int? ?? 0xffffffff),
+    ]);
   }
+
   Widget _toolPanel(String name) {
     final tool = InkTool.values.byName(name);
     final pen = tool == InkTool.pen;
     final highlight = tool == InkTool.highlighter;
     final eraser = tool == InkTool.eraser;
     final shape = tool == InkTool.shape;
-    final preset = c.currentPreset;
-    final favorite = c.presets.any((item) => item.favorite && item.key == preset.key);
     final pressure = c.settings['penPressure'] as int? ?? (c.tool == InkTool.pen ? 0 : 2);
     return _details('${toolNames[tool.index]} 설정', Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -861,8 +979,9 @@ class _WorkspaceScreenState extends State<WorkspaceScreen> with WidgetsBindingOb
           PageObject(kind: 'shape', shape: c.shape, width: c.shape == 'rectangle' ? 72 : 42, height: 42,
             color: c.color, lineWidth: c.width.clamp(1, 8),
             lineStyle: c.settings['shapeStroke'] as String? ?? 'solid',
-            fillColor: c.settings['shapeFill'] == 'filled' ? c.color
-              : c.settings['shapeFill'] == 'light' ? Color(c.color).withValues(alpha: .22).toARGB32() : null),
+            fillColor: c.settings['shapeFill'] == 'filled' ? c.settings['shapeFillColor'] as int? ?? c.color
+              : c.settings['shapeFill'] == 'light'
+                ? Color(c.settings['shapeFillColor'] as int? ?? c.color).withValues(alpha: .22).toARGB32() : null),
         ))),
         if (!eraser) _slider(shape ? '선 두께' : '굵기', c.width, 1, shape ? 8 : 40, (value) => c.setting('width', value), unit: 'pt'),
         if (highlight) _slider('투명도', number(c.settings['highlightOpacity'], .4) * 100,
@@ -901,12 +1020,12 @@ class _WorkspaceScreenState extends State<WorkspaceScreen> with WidgetsBindingOb
             const [('none', '채움 없음'), ('light', '연하게'), ('filled', '채움')],
             (value) => c.setting('shapeFill', value)),
           _swatches(_inkColors.take(3).toList(), c.color, (value) => c.setting('color', value)),
+          if (c.settings['shapeFill'] != null && c.settings['shapeFill'] != 'none')
+            _swatches(_inkColors.take(3).toList(), c.settings['shapeFillColor'] as int? ?? c.color,
+              (value) => c.setting('shapeFillColor', value)),
+          _option('자 · 각도기', 'guides'),
         ],
       ],
-    ), action: eraser ? null : IconButton(
-      tooltip: favorite ? '즐겨찾기 해제' : '즐겨찾기 추가',
-      icon: Icon(favorite ? Icons.star : Icons.star_outline, size: 20),
-      onPressed: () => c.favorite(preset),
     ));
   }
 
@@ -941,8 +1060,6 @@ class _WorkspaceScreenState extends State<WorkspaceScreen> with WidgetsBindingOb
   }
 
   void _backup() => panel<void>(context, '백업 및 복원', (ctx) => Column(children: [
-    ListTile(leading: const Icon(Icons.save_outlined), title: const Text('지금 저장'),
-      onTap: () { c.flush(); Navigator.pop(ctx); }),
     ListTile(leading: const Icon(Icons.ios_share), title: const Text('백업 파일 내보내기'),
       onTap: () {
         Navigator.pop(ctx);
@@ -956,7 +1073,7 @@ class _WorkspaceScreenState extends State<WorkspaceScreen> with WidgetsBindingOb
     ListTile(leading: Icon(Icons.folder_open_outlined), title: Text('문서 탭과 폴더 홈'),
       subtitle: Text('상단 폴더 아이콘으로 돌아가고, 열린 문서는 탭을 눌러 이어서 봅니다. 문서 탭을 아래로 끌면 참고창이 열립니다.')),
     ListTile(leading: Icon(Icons.edit_outlined), title: Text('필기 도구 설정'),
-      subtitle: Text('펜, 형광펜, 레이저, 지우개를 두 번 누르면 세부 설정이 열립니다.')),
+      subtitle: Text('펜과 형광펜은 특수탭의 설정 버튼을 사용합니다. 레이저와 지우개는 선택된 도구를 다시 누르세요.')),
     ListTile(leading: Icon(Icons.swipe_outlined), title: Text('세로 화면에서 도구 찾기'),
       subtitle: Text('하위 도구를 옆으로 밀어 더 많은 도구를 봅니다. 조작 방향은 설정에서 고릅니다.')),
   ]));
@@ -988,14 +1105,19 @@ class _WorkspaceScreenState extends State<WorkspaceScreen> with WidgetsBindingOb
       toggle('night', '문서 야간 모드'),
       heading('필기 환경'),
       toggle('palmRejection', '손바닥 방지', defaultValue: true),
-      toggle('smooth', '글씨 보정', defaultValue: true),
+      option('inkSmoothing', '글씨 보정',
+        c.settings['inkSmoothing'] as int? ?? (c.settings['smooth'] == false ? 0 : 2),
+        const [(0, '없음'), (1, '약'), (2, '보통'), (3, '강')]),
       option('inkInput', '필기 입력', c.settings['inkInput'] as String? ?? 'auto',
         const [('auto', '자동'), ('pen', '스타일러스'), ('touch', '손가락')]),
-      toggle('dehook', '갈고리 제거', defaultValue: true),
-      toggle('autoUnderline', '밑줄 자동 인식'),
       heading('문서 기본값'),
       option('defaultPaper', '기본 용지', c.settings['defaultPaper'] as String? ?? 'A4',
         const [('A4', 'A4'), ('A5', 'A5'), ('16:9', '16:9')]),
+      option('defaultLandscape', '기본 용지 방향',
+        c.settings['defaultLandscape'] as bool? ?? (c.settings['defaultPaper'] == '16:9'),
+        const [(false, '세로'), (true, '가로')]),
+      option('defaultPaperColor', '기본 용지 색상', c.settings['defaultPaperColor'] as int? ?? 0xffffffff,
+        const [(0xffffffff, '흰색'), (0xfff1e9d9, '아이보리'), (0xffd7dbe2, '회색'), (0xff292c2f, '검정')]),
       ListTile(dense: true, title: const Text('기본 글꼴'),
         trailing: Text(c.settings['fontFamily'] as String? ?? '시스템'), onTap: () async {
           final value = await askText(context, '기본 글꼴', value: c.settings['fontFamily'] as String? ?? '',
@@ -1130,14 +1252,19 @@ class _WorkspaceScreenState extends State<WorkspaceScreen> with WidgetsBindingOb
     }
   }
 
-  Future<void> _insertMemo() async {
+  void _insertMemo() {
     final id = c.activeId;
-    final pageId = c.page?.id;
-    final text = await askText(context, '메모', label: '내용', multiline: true);
-    if (!mounted || id == null || pageId == null || text == null) return;
-    c.mutatePage((page) => page.objects.add(PageObject(
-      kind: 'memo', annotation: true, x: 28, y: 34, width: 180, height: 85, text: text, fontSize: 14,
-    )), documentId: id, pageId: pageId);
+    final page = c.page;
+    if (id == null || page == null || c.locked) return;
+    final visible = documentViews[id]?.currentState?.visiblePageBounds(page)
+        ?? (Offset.zero & Size(page.width, page.height));
+    final rect = Rect.fromCenter(center: visible.center,
+      width: math.min(180, visible.width * .84), height: math.min(72, visible.height * .84));
+    c.mutatePage((target) => target.objects.add(PageObject(
+      kind: 'memo', annotation: true, x: rect.left, y: rect.top,
+      width: rect.width, height: rect.height, fontSize: 14,
+    )), documentId: id, pageId: page.id);
+    _selectTool(InkTool.lasso);
   }
 
   Future<void> _insertEquation() async {
@@ -1471,9 +1598,12 @@ class _WorkspaceScreenState extends State<WorkspaceScreen> with WidgetsBindingOb
 
 
 class _HorizontalToolStrip extends StatefulWidget {
-  const _HorizontalToolStrip({super.key, required this.storageKey, required this.contentWidth, required this.children});
+  const _HorizontalToolStrip({super.key, required this.storageKey, required this.contentWidth,
+    required this.children, required this.onEdge, this.axis = Axis.horizontal});
   final PageStorageKey storageKey;
   final double contentWidth;
+  final Axis axis;
+  final ValueChanged<int> onEdge;
   final List<Widget> children;
 
   @override
@@ -1489,26 +1619,59 @@ class _HorizontalToolStripState extends State<_HorizontalToolStrip> {
     super.dispose();
   }
 
+  double _edge = 0;
   @override
-  Widget build(BuildContext context) => LayoutBuilder(builder: (context, box) => Stack(children: [
-    SingleChildScrollView(
-      key: widget.storageKey, controller: scroll, scrollDirection: Axis.horizontal,
-      child: Row(children: widget.children),
-    ),
-    Positioned.fill(child: IgnorePointer(child: ListenableBuilder(listenable: scroll, builder: (context, _) {
-      final surface = Theme.of(context).colorScheme.surface;
-      final before = scroll.hasClients ? scroll.offset : 0.0;
-      final after = widget.contentWidth - box.maxWidth - before;
-      Widget edge(bool left, double overflow) => Opacity(
-        opacity: (overflow / 18).clamp(0.0, 1.0),
-        child: Container(width: 15, decoration: BoxDecoration(gradient: LinearGradient(
-          colors: left ? [surface, surface.withValues(alpha: 0)] : [surface.withValues(alpha: 0), surface],
-        ))),
-      );
-      return Row(mainAxisAlignment: MainAxisAlignment.spaceBetween, crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [edge(true, before), edge(false, after)]);
-    }))),
-  ]));
+  Widget build(BuildContext context) => LayoutBuilder(builder: (context, box) {
+    final horizontal = widget.axis == Axis.horizontal;
+    final viewport = horizontal ? box.maxWidth : box.maxHeight;
+    final child = NotificationListener<ScrollNotification>(
+      onNotification: (event) {
+        if (event.depth != 0) return false;
+        if (event is OverscrollNotification && event.dragDetails != null) {
+          if (_edge.sign != event.overscroll.sign) _edge = 0;
+          _edge += event.overscroll;
+        } else if (event is ScrollUpdateNotification && event.dragDetails != null) {
+          _edge = 0;
+        } else if (event is ScrollEndNotification) {
+          final distance = _edge;
+          _edge = 0;
+          if (distance.abs() >= 36) widget.onEdge(distance.sign.toInt());
+        }
+        return false;
+      },
+      child: SingleChildScrollView(
+        key: widget.storageKey, controller: scroll, scrollDirection: widget.axis,
+        physics: const AlwaysScrollableScrollPhysics(parent: ClampingScrollPhysics()),
+        child: horizontal
+          ? ConstrainedBox(constraints: BoxConstraints(minWidth: viewport),
+              child: Row(mainAxisAlignment: MainAxisAlignment.center, children: widget.children))
+          : Column(children: widget.children),
+      ),
+    );
+    if (!horizontal || widget.contentWidth <= viewport) return child;
+    return Stack(children: [
+      child,
+      Positioned.fill(child: IgnorePointer(child: ListenableBuilder(listenable: scroll,
+        builder: (context, _) {
+          final before = scroll.hasClients ? scroll.offset : 0.0;
+          final after = widget.contentWidth - viewport - before;
+          return Row(mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [for (final (left, remaining) in [(true, before), (false, after)])
+              Opacity(opacity: (remaining / 18).clamp(0.0, 1.0), child: Container(
+                width: 12, decoration: BoxDecoration(gradient: LinearGradient(
+                  colors: left
+                    ? [Theme.of(context).colorScheme.surface, Colors.transparent]
+                    : [Colors.transparent, Theme.of(context).colorScheme.surface],
+                )),
+              )),
+            ],
+          );
+        },
+      ))),
+    ]);
+  });
+
 }
 
 class _InkSample extends StatefulWidget {

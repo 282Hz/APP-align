@@ -30,7 +30,7 @@ class _PageSurfaceState extends State<PageSurface> with TickerProviderStateMixin
   final live=ValueNotifier<int>(0);
   late AnimationController effectAnimation,laserFade;
   int transitionIndex=-1;bool transitionForward=true;
-  @override void initState(){super.initState();effectAnimation=AnimationController(vsync:this,duration:const Duration(milliseconds:300))..value=1..addListener((){live.value++;});laserFade=AnimationController(vsync:this,duration:const Duration(milliseconds:500))..value=1..addListener((){live.value++;});}
+  @override void initState(){super.initState();_inlineFocus.addListener(_inlineFocusChanged);effectAnimation=AnimationController(vsync:this,duration:const Duration(milliseconds:300))..value=1..addListener((){live.value++;});laserFade=AnimationController(vsync:this,duration:const Duration(milliseconds:500))..value=1..addListener((){live.value++;});}
   @override void didUpdateWidget(covariant PageSurface oldWidget){super.didUpdateWidget(oldWidget);
     if(oldWidget.effectStep!=widget.effectStep){
       transitionForward=widget.effectStep>oldWidget.effectStep;
@@ -42,6 +42,11 @@ class _PageSurfaceState extends State<PageSurface> with TickerProviderStateMixin
   }
   List<InkPoint> points=[];
   final selected=<String>{};
+  final _inlineText = TextEditingController();
+  final _inlineFocus = FocusNode();
+  final _inlineKey = GlobalKey();
+  PageObject? _inlineObject;
+  bool _inlineNew = false;
   InkStroke? draft;
   int? pointer;
   int? _handlingPointer;
@@ -60,7 +65,7 @@ class _PageSurfaceState extends State<PageSurface> with TickerProviderStateMixin
   PageObject? heldShape;
   Offset? holdAnchor;
   bool heldHighlight = false;
-  @override void dispose(){effectAnimation.dispose();laserFade.dispose();live.dispose();laserTimer?.cancel();holdTimer?.cancel();super.dispose();}
+  @override void dispose(){_inlineFocus.removeListener(_inlineFocusChanged);_inlineFocus.dispose();_inlineText.dispose();effectAnimation.dispose();laserFade.dispose();live.dispose();laserTimer?.cancel();holdTimer?.cancel();super.dispose();}
   Offset local(Offset p)=>p/scale;
   bool accepts(PointerEvent event) {
     if (widget.thumbnail || widget.presenting || widget.readOnly || c.locked) return false;
@@ -86,7 +91,15 @@ class _PageSurfaceState extends State<PageSurface> with TickerProviderStateMixin
             final memo = page.objects.reversed.where((o) => o.kind == 'memo' &&
               (o.collapsed ? Rect.fromLTWH(o.x, o.y, 22, 22) : o.rect).contains(at)).firstOrNull;
             if (memo != null) {
-              c.mutatePage((_) => memo.collapsed = !memo.collapsed, documentId: widget.documentId, pageId: widget.pageId);
+              if (!memo.collapsed && memo.text.isEmpty) {
+                _editText(memo);
+              } else {
+                c.mutatePage((_) => memo.collapsed = !memo.collapsed, documentId: widget.documentId, pageId: widget.pageId);
+              }
+              return;
+            }
+            if (c.tool == InkTool.text) {
+              if (_inlineObject == null && _touchShape) _newText(at);
               return;
             }
             if (!_touchShape || c.tool != InkTool.shape) return;
@@ -116,7 +129,7 @@ class _PageSurfaceState extends State<PageSurface> with TickerProviderStateMixin
           if ((widget.thumbnail ? null : c.gridFor(widget.documentId)) case final GridPreset preset)
             Positioned.fill(child: CustomPaint(painter: GridPainter(preset, pageWidth: p.width))),
           Positioned.fill(child:ValueListenableBuilder<int>(valueListenable:live,builder:(context,_,child)=>CustomPaint(
-            painter:InkPainter(p,c,selected:selected,draft:heldShape == null ? draft : null,heldShape:heldShape,selection:points.map((p)=>p.offset).toList(),
+            painter:InkPainter(p,c,selected:selected,editingText:_inlineObject?.id,draft:heldShape == null ? draft : null,heldShape:heldShape,selection:points.map((p)=>p.offset).toList(),
               scale:scale,guides:guides,effectStep:widget.effectStep,presenting:widget.presenting,readOnly:widget.readOnly,transitionIndex:transitionIndex,progress:effectAnimation.value,transitionForward:transitionForward)))) ,
           for(final o in p.objects.where((o)=>o.hasRasterAppearance && (widget.readOnly || !c.hideInk || !o.annotation && o.sourceRect == null)))
             AnimatedBuilder(animation:effectAnimation,builder:(context,_){
@@ -124,6 +137,34 @@ class _PageSurfaceState extends State<PageSurface> with TickerProviderStateMixin
               return Positioned(left:(o.x+style.$3)*scale,top:o.y*scale,width:o.width*scale,height:o.height*scale,
                 child:IgnorePointer(child:Opacity(opacity:style.$1?style.$2:0,child:Transform.rotate(angle:o.rotation,child:widget.pdf==null?const SizedBox.shrink():Image.file(widget.pdf!.asset(o.asset!),fit:BoxFit.fill,filterQuality:FilterQuality.medium)))));
             }),
+          if (_inlineObject case final editing?) Positioned(
+            key: _inlineKey,
+            left: editing.x * scale,
+            top: editing.y * scale,
+            width: editing.width * scale,
+            child: TextField(
+              focusNode: _inlineFocus, controller: _inlineText,
+              minLines: 1, maxLines: 8,
+              keyboardType: TextInputType.multiline,
+              textAlign: switch (c.settings['textAlign']) {
+                'center' => TextAlign.center, 'right' => TextAlign.right, _ => TextAlign.left,
+              },
+              style: TextStyle(
+                fontFamily: c.settings['fontFamily'] as String? ?? editing.fontFamily,
+                color: Color(c.settings['textColor'] as int? ?? editing.color),
+                fontSize: number(c.settings['textSize'], editing.fontSize) * scale,
+                fontWeight: (c.settings['textBold'] as bool? ?? editing.bold) ? FontWeight.bold : FontWeight.normal,
+                fontStyle: (c.settings['textItalic'] as bool? ?? editing.italic) ? FontStyle.italic : FontStyle.normal,
+                decoration: TextDecoration.combine([
+                  if ((c.settings['textUnderline'] as bool? ?? editing.underline)) TextDecoration.underline,
+                  if ((c.settings['textStrike'] as bool? ?? editing.strike)) TextDecoration.lineThrough,
+                ]),
+              ),
+              decoration: const InputDecoration(border: InputBorder.none, isCollapsed: true,
+                contentPadding: EdgeInsets.zero, filled: false),
+              onTapOutside: (_) => _inlineFocus.unfocus(),
+            ),
+          ),
           if (!widget.thumbnail && !widget.readOnly && !widget.presenting && !c.locked)
             Positioned.fill(child: ValueListenableBuilder<int>(
               valueListenable: live,
@@ -157,7 +198,7 @@ class _PageSurfaceState extends State<PageSurface> with TickerProviderStateMixin
     if(widget.thumbnail||widget.readOnly||_handlingPointer==e.pointer)return;
     _touchShape = pointer == null && e.kind == PointerDeviceKind.touch && !accepts(e);
     if(c.laser){laserPointer ??= e.pointer; if (laserPointer == e.pointer) _showLaser(local(e.localPosition));return;}
-    if(!accepts(e)||c.tool==InkTool.hand)return;
+    if (_inlineObject != null || !accepts(e)||c.tool==InkTool.hand)return;
     if(pointer!=null){_cancel(e);return;}
     pointer=e.pointer;start=last=local(e.localPosition);c.activate(widget.documentId);widget.onWriting?.call();
     final index=c.data.documents[widget.documentId]!.pages.indexWhere((p)=>p.id==widget.pageId);
@@ -201,6 +242,11 @@ class _PageSurfaceState extends State<PageSurface> with TickerProviderStateMixin
         points.add(_point(e));
         _scheduleHold(p);
       }
+      live.value++;
+      return;
+    }
+    if (c.tool == InkTool.shape && start != null) {
+      heldShape = (p - start!).distance * scale >= 5 ? _shapeObject(start!, p) : null;
       live.value++;
       return;
     }
@@ -280,7 +326,9 @@ class _PageSurfaceState extends State<PageSurface> with TickerProviderStateMixin
       final corrected = heldShape;
       final straightened = heldHighlight;
       if (!straightened) {
-        stroke.points = InkEngine.finish(points, smooth: c.settings['smooth'] != false, dehook: c.settings['dehook'] != false);
+        final smoothing = c.settings['inkSmoothing'] as int? ?? (c.settings['smooth'] == false ? 0 : 2);
+        stroke.points = InkEngine.finish(points, smoothing: smoothing,
+          dehook: c.settings.containsKey('inkSmoothing') ? smoothing > 0 : c.settings['dehook'] != false);
       }
       if (corrected != null && !c.locked) {
         c.checkpoint(widget.documentId);
@@ -321,8 +369,17 @@ class _PageSurfaceState extends State<PageSurface> with TickerProviderStateMixin
     else if((c.tool==InkTool.lasso||c.tool==InkTool.rectangleSelect)&&points.length>2){
       final rect=Rect.fromPoints(points.first.offset,points.last.offset);
       bool contains(Offset p)=>c.tool==InkTool.rectangleSelect?rect.contains(p):InkEngine.polygonContains(points.map((p)=>p.offset).toList(),p);
-      selected.addAll(page.objects.where((o)=>contains(o.rect.center)).map((o)=>o.id));
-      selected.addAll(page.strokes.where((s)=>s.points.any((p)=>contains(p.offset))).map((s)=>s.id));
+      final partial = c.settings['includePartialSelection'] != false;
+      bool includesObject(PageObject object) {
+        final bounds = object.rect;
+        final corners = [bounds.topLeft, bounds.topRight, bounds.bottomLeft, bounds.bottomRight];
+        return partial ? contains(bounds.center) || corners.any(contains) ||
+            points.any((p) => bounds.contains(p.offset)) : corners.every(contains);
+      }
+      selected.addAll(page.objects.where(includesObject).map((o) => o.id));
+      selected.addAll(page.strokes.where((s) => partial
+        ? s.points.any((p) => contains(p.offset))
+        : s.points.isNotEmpty && s.points.every((p) => contains(p.offset))).map((s) => s.id));
     }else if(c.tool==InkTool.shape&&start!=null&&last!=null){
       _placeShape(start!, last!);
     }else if(c.tool==InkTool.figure&&start!=null&&last!=null){
@@ -333,33 +390,41 @@ class _PageSurfaceState extends State<PageSurface> with TickerProviderStateMixin
     if(selected.isNotEmpty&&mounted&&(c.tool==InkTool.lasso||c.tool==InkTool.rectangleSelect))_selectionMenu();
   }
   void _placeShape(Offset from, Offset to) {
-      final r = Rect.fromPoints(from, to);
-      final hit = r.longestSide <= 4 ? page.objects.reversed
-          .where((o) => o.kind == 'shape' && o.rect.inflate(3).contains(from)).firstOrNull : null;
-      if (hit != null) {
-        if (!selected.remove(hit.id)) selected..clear()..add(hit.id);
+    final bounds = Rect.fromPoints(from, to);
+    if (bounds.longestSide * scale < 5) {
+      final hit = page.objects.reversed.where((o) => o.kind == 'shape' &&
+          o.rect.inflate(3 / scale).contains(from)).firstOrNull;
+      if (hit == null || selected.remove(hit.id)) {
+        if (hit == null) selected.clear();
       } else {
-        var size = r.longestSide > 4 ? r : Rect.fromLTWH(
-          from.dx, from.dy, math.min(94, page.width * .22), math.min(58, page.height * .14));
-        if (const {'square', 'circle', 'triangle', 'star', 'polygon', 'hexagon'}.contains(c.shape)) {
-          size = Rect.fromLTWH(size.left, size.top, size.longestSide, size.longestSide);
-        }
-        final fill = c.settings['shapeFill'];
-        final vertices = ['line', 'arrow'].contains(c.shape) && r.longestSide > 4
-          ? [Offset(from.dx <= to.dx ? 0 : 1, from.dy <= to.dy ? 0 : 1),
-             Offset(from.dx <= to.dx ? 1 : 0, from.dy <= to.dy ? 1 : 0)] : <Offset>[];
-        final object = PageObject(kind: 'shape', annotation: true, shape: c.shape,
-          x: size.left, y: size.top, width: math.max(size.width, 1), height: math.max(size.height, 1),
-          color: c.color, lineWidth: c.width, vertices: vertices,
-          lineStyle: c.settings['shapeStroke'] as String? ?? 'solid',
-          fillColor: fill == 'filled' ? c.color : fill == 'light'
-            ? Color(c.color).withValues(alpha: .22).toARGB32() : null);
-        c.checkpoint(widget.documentId);
-        page.objects.add(object);
-        selected..clear()..add(object.id);
-        c.rememberTool();
-        if (c.settings['continuousShape'] == false) c.setTool(InkTool.lasso);
+        selected..clear()..add(hit.id);
       }
+      return;
+    }
+    final object = heldShape ?? _shapeObject(from, to);
+    c.checkpoint(widget.documentId);
+    page.objects.add(object);
+    selected..clear()..add(object.id);
+    c.rememberTool();
+  }
+
+  PageObject _shapeObject(Offset from, Offset to) {
+    final bounds = Rect.fromPoints(from, to);
+    final regular = const {'square', 'circle', 'triangle', 'star', 'polygon', 'hexagon'}.contains(c.shape);
+    final size = regular
+        ? Rect.fromLTWH(bounds.left, bounds.top, bounds.longestSide, bounds.longestSide)
+        : bounds;
+    final fill = c.settings['shapeFill'];
+    final fillColor = c.settings['shapeFillColor'] as int? ?? c.color;
+    final vertices = ['line', 'arrow'].contains(c.shape)
+        ? [Offset(from.dx <= to.dx ? 0 : 1, from.dy <= to.dy ? 0 : 1),
+          Offset(from.dx <= to.dx ? 1 : 0, from.dy <= to.dy ? 1 : 0)] : <Offset>[];
+    return PageObject(kind: 'shape', annotation: true, shape: c.shape,
+      x: size.left, y: size.top, width: math.max(size.width, 1), height: math.max(size.height, 1),
+      color: c.color, lineWidth: c.width, vertices: vertices,
+      lineStyle: c.settings['shapeStroke'] as String? ?? 'solid',
+      fillColor: fill == 'filled' ? fillColor : fill == 'light'
+        ? Color(fillColor).withValues(alpha: .22).toARGB32() : null);
   }
 
   Widget _shapeHandles(PageObject object) {
@@ -634,10 +699,48 @@ class _PageSurfaceState extends State<PageSurface> with TickerProviderStateMixin
       if (current != null) current.text = text;
     }, documentId: widget.documentId, pageId: widget.pageId);
   }
-  Future<void> _newText(Offset at) async {
-    final text=await askText(context,'글자',label:'내용',multiline:true);if(text==null||!mounted)return;
-    c.mutatePage((p)=>p.objects.add(PageObject(text:text,annotation:true,x:at.dx,y:at.dy,color:c.color,fontFamily:c.settings['fontFamily'] as String?,fontSize:(c.settings['textSize'] as num?)?.toDouble()??18,align:c.settings['textAlign'] as String? ?? 'left')),documentId:widget.documentId,pageId:widget.pageId);
+  void _newText(Offset at) {
+    if (_inlineObject != null || c.locked) return;
+    final previous = page.objects.reversed.where((object) =>
+        object.kind == 'text' && object.rect.contains(at)).firstOrNull;
+    final width = math.min(250.0, page.width * .7);
+    final object = previous ?? PageObject(
+      x: at.dx.clamp(0.0, math.max(0.0, page.width - width)),
+      y: at.dy.clamp(0.0, math.max(0.0, page.height - 28)),
+      width: width, height: 80, annotation: true, color: c.color,
+    );
+    _inlineText.text = object.text;
+    _inlineText.selection = TextSelection.collapsed(offset: object.text.length);
+    setState(() { _inlineObject = object; _inlineNew = previous == null; });
+    _inlineFocus.requestFocus();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      final context = _inlineKey.currentContext;
+      if (context != null) Scrollable.ensureVisible(context,
+        alignmentPolicy: ScrollPositionAlignmentPolicy.keepVisibleAtEnd);
+    });
   }
+
+  void _inlineFocusChanged() {
+    final object = _inlineObject;
+    if (_inlineFocus.hasFocus || !mounted || object == null) return;
+    final value = _inlineText.text.trim();
+    setState(() => _inlineObject = null);
+    if (value.isEmpty || c.locked) return;
+    c.mutatePage((page) {
+      object
+        ..text = value
+        ..fontSize = number(c.settings['textSize'], object.fontSize)
+        ..fontFamily = c.settings['fontFamily'] as String? ?? object.fontFamily
+        ..color = c.settings['textColor'] as int? ?? object.color
+        ..align = c.settings['textAlign'] as String? ?? object.align
+        ..bold = c.settings['textBold'] as bool? ?? object.bold
+        ..italic = c.settings['textItalic'] as bool? ?? object.italic
+        ..underline = c.settings['textUnderline'] as bool? ?? object.underline
+        ..strike = c.settings['textStrike'] as bool? ?? object.strike;
+      if (_inlineNew) page.objects.add(object);
+    }, documentId: widget.documentId, pageId: widget.pageId);
+  }
+
   Future<void> _figure(Rect r) async {
     if(widget.pdf==null||page.source==null)return;
     final hash=await widget.pdf!.extractFigure(page,r);if(hash==null||!mounted)return;
@@ -942,10 +1045,11 @@ class PaperPainter extends CustomPainter {
   @override bool shouldRepaint(covariant PaperPainter old)=>true;
 }
 class InkPainter extends CustomPainter {
+  final String? editingText;
   final NotePage page;final WorkspaceController controller;
   final Set<String> selected;final InkStroke? draft;final PageObject? heldShape;final List<Offset> selection,guides;
   final double scale,progress;final int effectStep,transitionIndex;final bool presenting,transitionForward,readOnly;
-  InkPainter(this.page,this.controller,{this.selected=const {},this.draft,this.heldShape,this.selection=const [],this.scale=1,this.guides=const [],this.effectStep=999,this.presenting=false,this.readOnly=false,this.progress=1,this.transitionIndex=-1,this.transitionForward=true});
+  InkPainter(this.page,this.controller,{this.editingText,this.selected=const {},this.draft,this.heldShape,this.selection=const [],this.scale=1,this.guides=const [],this.effectStep=999,this.presenting=false,this.readOnly=false,this.progress=1,this.transitionIndex=-1,this.transitionForward=true});
   @override void paint(Canvas canvas,Size size) {
     canvas.save();canvas.scale(scale);
     final focus=controller.session['focusHit'] as Map?;
@@ -954,7 +1058,7 @@ class InkPainter extends CustomPainter {
     if (readOnly || !controller.hideInk) for(final o in page.objects.where((o)=>o.kind=='mask'))canvas.drawRect(o.rect,Paint()..color=Color(page.paperColor));
     if(readOnly||!controller.hideInk){for(final stroke in page.strokes)drawStroke(canvas,stroke);if(draft!=null)drawStroke(canvas,draft!);}
     for (final o in [
-      ...page.objects.where((o) => o.kind != 'mask' && (readOnly || !controller.hideInk || !o.annotation)),
+      ...page.objects.where((o) => o.kind != 'mask' && o.id != editingText && (readOnly || !controller.hideInk || !o.annotation)),
       if (heldShape != null && !controller.hideInk) heldShape!,
     ]) {
       final style=presenting?objectAnimation(o,page,effectStep,transitionIndex,progress,transitionForward):(true,1.0,0.0);
@@ -1030,7 +1134,7 @@ class InkPainter extends CustomPainter {
     };
     return List.generate(count, (index) {
       final angle = -math.pi / 2 + index * math.pi * 2 / count;
-      final factor = object.shape == 'star' && index.isOdd ? .43 : 1.0;
+      final factor = object.shape == 'star' && index.isOdd ? .381966 : 1.0;
       return bounds.center + Offset(
         math.cos(angle) * object.width / 2 * factor, math.sin(angle) * object.height / 2 * factor);
     });

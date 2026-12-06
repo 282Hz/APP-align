@@ -18,6 +18,22 @@ class MainActivity : FlutterActivity() {
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "align_notes/emoji")
+            .setMethodCallHandler { call, result ->
+                if (call.method != "emojiGlyphs") {
+                    result.notImplemented()
+                } else {
+                    val candidates = call.arguments as? List<*>
+                    if (candidates == null || candidates.size > 5000) {
+                        result.error("INVALID_GLYPHS", "Invalid emoji list", null)
+                    } else {
+                        val paint = android.graphics.Paint()
+                        result.success(candidates.filterIsInstance<String>().filter {
+                            it.length <= 64 && paint.hasGlyph(it)
+                        })
+                    }
+                }
+            }
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "align_notes/camera")
             .setMethodCallHandler { call, result ->
                 if (call.method == "capture") capture(result) else result.notImplemented()
