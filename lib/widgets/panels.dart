@@ -182,10 +182,10 @@ class BigBOverlay extends StatelessWidget {
   const BigBOverlay({
     super.key, required this.side, required this.left, required this.onClose,
     required this.minHeight, required this.child, required this.width,
-    this.expanded = false, this.onExpand,
+    this.expanded = false, this.onExpand, this.autofocus = true,
   });
 
-  final bool side, left, expanded;
+  final bool side, left, expanded, autofocus;
   final double minHeight, width;
   final VoidCallback? onExpand;
   final VoidCallback onClose;
@@ -227,7 +227,7 @@ class BigBOverlay extends StatelessWidget {
                     : const BorderRadius.vertical(top: Radius.circular(20)),
               ),
               child: FocusScope(
-                autofocus: true,
+                autofocus: autofocus,
                 child: Column(mainAxisSize: MainAxisSize.min, children: [
                   GestureDetector(
                     behavior: HitTestBehavior.opaque,

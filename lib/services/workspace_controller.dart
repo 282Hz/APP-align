@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import '../core/ids.dart';
+import '../core/document_text.dart';
 import '../models/workspace.dart';
 import 'local_store.dart';
 
@@ -16,6 +17,7 @@ class WorkspaceController extends ChangeNotifier {
   String? saveError;
   bool saving=false;
   final Map<String,List<String>> _undo={},_redo={};
+  final _pageSelections = <(String, String), Set<String>>{};
   WorkspaceController(this.data,{this.store});
   Json get session=>data.session;
   Json get settings=>data.settings;
@@ -93,6 +95,28 @@ class WorkspaceController extends ChangeNotifier {
       saveError=null;
     }catch(e){saveError='저장 실패: $e';}
   }
+  DocumentTextController? inlineText;
+  VoidCallback? commitInlineText, focusInlineText;
+  bool inlineFormatting = false;
+
+  Object? textValue(String key) => inlineText == null ? settings[key] : inlineText!.styleValue(key);
+
+  void textSetting(String key, Object? value) {
+    if (locked) return;
+    final editor = inlineText;
+    if (editor != null) {
+      final selectedStyle = key == 'fontFamily' ? (value ?? 'sans-serif') : value;
+      if (selectedStyle != null && editor.apply(key, selectedStyle)) {
+        changed(save: false);
+        return;
+      }
+      editor.base[key] = value;
+    }
+    setting(key, value);
+  }
+
+  void toggleTextSetting(String key) => textSetting(key, textValue(key) != true);
+
   void setting(String key,dynamic value){settings[key]=value;changed();}
   void state(String key,dynamic value){session[key]=value;changed();}
   void setPage(int index,[String? id]) {
@@ -210,20 +234,68 @@ class WorkspaceController extends ChangeNotifier {
     ordered.insert(ordered.indexOf(before), id);
     state('tabs', ordered);
   }
+  static const _documentToolKeys = [
+    'tool', 'color', 'width', 'penPressure', 'autoUnderline', 'highlightOpacity',
+    'shape', 'shapeFill', 'shapeStroke', 'shapeFillColor', 'toolBeforeEraser',
+  ];
+
+  Set<String> selectionFor(String documentId, String pageId) =>
+      _pageSelections.putIfAbsent((documentId, pageId), () => <String>{});
+
+  bool clearDocumentSelection() {
+    final selection = _pageSelections.entries.where((entry) =>
+      entry.key.$1 == activeId && entry.value.isNotEmpty).toList();
+    if (selection.isEmpty) return false;
+    for (final entry in selection) {
+      entry.value.clear();
+    }
+    changed(save: false);
+    return true;
+  }
+
+  void _activateDocument(String? id) {
+    if (activeId == id) return;
+    commitInlineText?.call();
+    final remembered = session['documentTools'] ??= <String, dynamic>{};
+    if (activeId case final previous?) {
+      remembered[previous] = {
+        for (final key in _documentToolKeys)
+          if (settings.containsKey(key)) key: settings[key],
+        'category': session['toolCategory'],
+        'laser': session['laser'] == true,
+      };
+    }
+    if (id != null && remembered[id] is Map) {
+      final snapshot = remembered[id] as Map;
+      for (final key in _documentToolKeys) {
+        if (snapshot.containsKey(key)) {
+          settings[key] = snapshot[key];
+        } else {
+          settings.remove(key);
+        }
+      }
+      session['toolCategory'] = snapshot['category'];
+      session['laser'] = snapshot['laser'] == true;
+    }
+    session['active'] = id;
+  }
+
   void openDocument(String id) {
     if(!data.documents.containsKey(id))return;
     final list=tabs;
     if(!list.contains(id))list.insert(activeId==null?list.length:list.indexOf(activeId!)+1,id);
-    session.addAll({'tabs':list,'active':id,'documents':true});changed();
+    _activateDocument(id);
+    session.addAll({'tabs':list,'documents':true});changed();
   }
-  void activate(String id){if(activeId!=id){session['active']=id;changed();}}
+  void activate(String id){if(activeId!=id){_activateDocument(id);changed();}}
   void closeDocument(String id) {
     final list=tabs;final index=list.indexOf(id);list.remove(id);session['tabs']=list;
     if(session['split']==id||(session['splitPair'] as List? ?? []).contains(id)){session.remove('split');session.remove('splitPair');}
-    if(activeId==id)session['active']=list.isEmpty?null:list[index.clamp(0,list.length-1)];
+    if(activeId==id)_activateDocument(list.isEmpty?null:list[index.clamp(0,list.length-1)]);
+    _pageSelections.removeWhere((key, _) => key.$1 == id);
     if(list.isEmpty)session['documents']=false;changed();
   }
-  void focusFolder(String? id){session.addAll({'folder':id,'documents':false,'freeExplore':false});changed();}
+  void focusFolder(String? id){commitInlineText?.call();session.addAll({'folder':id,'documents':false,'freeExplore':false});changed();}
   WorkspaceNode? node(String? id)=>data.nodes.where((n)=>n.id==id).firstOrNull;
   List<WorkspaceNode> children(String? id)=>data.nodes.where((n)=>n.parentId==id).toList();
   List<WorkspaceNode> descendants(String id) {
@@ -320,7 +392,13 @@ class WorkspaceController extends ChangeNotifier {
   void deleteNode(String id) {
     final n=node(id);if(n==null)return;
     final all=[n,...descendants(id)];
-    for(final v in all){if(v.documentId!=null){closeDocument(v.documentId!);data.documents.remove(v.documentId);}}
+    for (final v in all) {
+      if (v.documentId case final documentId?) {
+        closeDocument(documentId);
+        data.documents.remove(documentId);
+        (session['documentTools'] as Map?)?.remove(documentId);
+      }
+    }
     final ids=all.map((n)=>n.id).toSet();data.nodes.removeWhere((n)=>ids.contains(n.id));
     if(ids.contains(folderId))session['folder']=null;changed();
   }

@@ -13,6 +13,7 @@ import 'package:pdf/pdf.dart' as pdf;
 import 'package:pdf/widgets.dart' as pw;
 
 import '../core/ids.dart';
+import '../core/document_text.dart';
 import '../core/image_tasks.dart';
 import '../features/document/page_surface.dart';
 import '../models/workspace.dart';
@@ -284,30 +285,13 @@ class TransferService {
           Paint()..color = const Color(0xffead9a9));
       }
       final painter = TextPainter(
-        text: TextSpan(
-          text: object.collapsed ? '' : object.text,
-          style: TextStyle(
-            fontSize: object.fontSize,
-            color: Color(object.color),
-            height: object.lineHeight,
-            fontWeight: object.bold ? FontWeight.bold : FontWeight.normal,
-            fontStyle: object.italic ? FontStyle.italic : FontStyle.normal,
-            decoration: TextDecoration.combine([
-              if (object.underline) TextDecoration.underline,
-              if (object.strike) TextDecoration.lineThrough,
-            ]),
-            fontFamily: object.fontFamily??controller.settings['fontFamily']??'sans-serif',
-            fontFamilyFallback: const ['Malgun Gothic', 'Noto Sans CJK KR'],
-          ),
-        ),
+        text: documentTextSpan(object.collapsed ? '' : object.text, object.textRuns,
+          documentTextStyle(object, fallbackFont: controller.settings['fontFamily'] as String?)),
         textDirection: TextDirection.ltr,
-        textAlign: object.align == 'center'
-            ? TextAlign.center
-            : object.align == 'right'
-            ? TextAlign.right
-            : TextAlign.left,
+        textAlign: documentTextAlign(object.align),
       )..layout(maxWidth: object.width);
       painter.paint(canvas, Offset.zero);
+      painter.dispose();
     } else if (object.kind == 'shape') {
       InkPainter.drawShape(canvas, object);
     }

@@ -230,21 +230,50 @@ class InkStroke {
   }
 }
 
+class DocumentTextRun {
+  const DocumentTextRun(this.start, this.end, this.style);
+
+  final int start, end;
+  final Map<String, Object> style;
+
+  Json toJson() => {'start': start, 'end': end, 'style': style};
+
+  static DocumentTextRun? fromJson(Object? value) {
+    if (value is! Map || value['start'] is! int || value['end'] is! int ||
+        value['style'] is! Map) return null;
+    final start = value['start'] as int;
+    final end = value['end'] as int;
+    if (start < 0 || end <= start) return null;
+    final style = <String, Object>{};
+    for (final MapEntry(:key, :value) in (value['style'] as Map).entries) {
+      if (key is! String) continue;
+      if (const {'textBold', 'textItalic', 'textUnderline', 'textStrike'}.contains(key) && value is bool ||
+          const {'textColor', 'textBackground'}.contains(key) && value is int ||
+          key == 'fontFamily' && value is String ||
+          key == 'textSize' && value is num && value.isFinite && value >= 8 && value <= 72) {
+        style[key] = value as Object;
+      }
+    }
+    return style.isEmpty ? null : DocumentTextRun(start, end, style);
+  }
+}
+
 class PageObject {
   String id, kind, text, shape;
   String? asset, groupId, fontFamily;
   double x, y, width, height, rotation, fontSize, lineWidth;
   int color;
-  int? fillColor;
+  int? fillColor, textBackground;
   String align;
   Rect? sourceRect;
   String lineStyle;
   List<Offset> vertices;
   List<double> corners;
+  List<DocumentTextRun> textRuns;
   bool collapsed, annotation;
   bool bold, italic, underline, strike;
   double lineHeight;
-  bool get customText => bold || italic || underline || strike || lineHeight != 1.35 || fontFamily != null;
+  bool get customText => bold || italic || underline || strike || lineHeight != 1.35 || fontFamily != null || textBackground != null || textRuns.isNotEmpty;
   bool get customShape => vertices.isNotEmpty || corners.isNotEmpty ||
       lineStyle != 'solid' || shape == 'ellipse' || shape == 'square';
   PageObject({
@@ -264,6 +293,7 @@ class PageObject {
     this.lineWidth = 2,
     this.color = 0xff29333d,
     this.fillColor,
+    this.textBackground,
     this.align = 'left',
     this.sourceRect,
     this.lineStyle = 'solid',
@@ -276,7 +306,8 @@ class PageObject {
     this.lineHeight = 1.35,
     List<Offset>? vertices,
     List<double>? corners,
-  }) : id = id ?? newId(), vertices = vertices ?? [], corners = corners ?? [];
+    List<DocumentTextRun>? textRuns,
+  }) : id = id ?? newId(), vertices = vertices ?? [], corners = corners ?? [], textRuns = textRuns ?? [];
   bool get hasRasterAppearance => asset != null && (kind == 'image' || kind == 'equation');
   Rect get rect => Rect.fromLTWH(x, y, width, height);
   Json toJson() => {
@@ -296,6 +327,7 @@ class PageObject {
     'lineWidth': lineWidth,
     'color': color,
     if (fillColor != null) 'fillColor': fillColor,
+    if (textBackground != null) 'textBackground': textBackground,
     'align': align,
     if (collapsed) 'collapsed': true,
     if (annotation) 'annotation': true,
@@ -304,6 +336,7 @@ class PageObject {
     if (underline) 'underline': true,
     if (strike) 'strike': true,
     if (lineHeight != 1.35) 'lineHeight': lineHeight,
+    if (textRuns.isNotEmpty) 'textRuns': [for (final run in textRuns) run.toJson()],
     if (lineStyle != 'solid') 'lineStyle': lineStyle,
     if (vertices.isNotEmpty) 'vertices': [for (final v in vertices) [v.dx, v.dy]],
     if (corners.isNotEmpty) 'corners': corners,
@@ -332,6 +365,7 @@ class PageObject {
     lineWidth: number(j['lineWidth'], 2),
     color: j['color'] ?? 0xff29333d,
     fillColor: j['fillColor'] as int?,
+    textBackground: j['textBackground'] as int?,
     align: j['align'] ?? 'left',
     collapsed: j['collapsed'] == true,
     annotation: j['annotation'] == true,
@@ -340,6 +374,8 @@ class PageObject {
     underline: j['underline'] == true,
     strike: j['strike'] == true,
     lineHeight: number(j['lineHeight'], 1.35),
+    textRuns: (j['textRuns'] is List ? j['textRuns'] as List : const [])
+        .map(DocumentTextRun.fromJson).whereType<DocumentTextRun>().toList(),
     lineStyle: j['lineStyle'] as String? ?? 'solid',
     vertices: [for (final v in j['vertices'] as List? ?? const [])
       Offset(number(v[0]), number(v[1]))],
