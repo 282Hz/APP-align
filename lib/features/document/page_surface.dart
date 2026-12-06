@@ -53,6 +53,9 @@ class _PageSurfaceState extends State<PageSurface> with TickerProviderStateMixin
   int? pointer;
   int? _handlingPointer;
   bool _touchShape = false;
+  final _shapeDraft = <PageObject>[];
+  double _nextStamp = 0;
+  bool get _stampShape => c.shape != 'line' && c.shape != 'arrow';
   int? laserPointer;
   Offset? start,last,textAt;
   List<Offset> guides=[];
@@ -90,7 +93,7 @@ class _PageSurfaceState extends State<PageSurface> with TickerProviderStateMixin
           ? (details) {
             if (c.locked || c.laser) return;
             final at = local(details.localPosition);
-            final memo = page.objects.reversed.where((o) => o.kind == 'memo' &&
+            final memo = c.tool == InkTool.shape ? null : page.objects.reversed.where((o) => o.kind == 'memo' &&
               (o.collapsed ? Rect.fromLTWH(o.x, o.y, 22, 22) : o.rect).contains(at)).firstOrNull;
             if (memo != null) {
               if (!memo.collapsed && memo.text.isEmpty) {
@@ -108,7 +111,12 @@ class _PageSurfaceState extends State<PageSurface> with TickerProviderStateMixin
             c.activate(widget.documentId);
             final index = c.data.documents[widget.documentId]!.pages.indexWhere((p) => p.id == widget.pageId);
             c.setPage(index, widget.documentId);
-            _placeShape(at, at);
+            if (_stampShape) {
+              _shapeDraft.add(_stampAt(at));
+              _commitStamps();
+            } else {
+              _placeShape(at, at);
+            }
             live.value++;
             c.changed();
           } : null,
@@ -119,7 +127,7 @@ class _PageSurfaceState extends State<PageSurface> with TickerProviderStateMixin
             (c.tool == InkTool.hand || c.toolGroup(c.tool) == InkTool.lasso) && !c.laser
           ? () { if (textAt != null) _textAt(textAt!); } : null,
         onLongPressStart:widget.thumbnail||widget.presenting||widget.readOnly?null:(d){
-          if (draft == null) _longPress(local(d.localPosition));
+          if (draft == null && _shapeDraft.isEmpty) _longPress(local(d.localPosition));
         },
         child:RepaintBoundary(child:ColoredBox(color:Color(p.paperColor),child:Stack(clipBehavior:Clip.hardEdge,children:[
           if(p.source!=null&&_image!=null)Positioned(left:p.sourceX*scale,top:p.sourceY*scale,width:p.sourceWidth*p.sourceScale*scale,height:p.sourceHeight*p.sourceScale*scale,child:FutureBuilder<dynamic>(future:_image,builder:(context,snapshot){
@@ -131,7 +139,7 @@ class _PageSurfaceState extends State<PageSurface> with TickerProviderStateMixin
           if ((widget.thumbnail ? null : c.gridFor(widget.documentId)) case final GridPreset preset)
             Positioned.fill(child: CustomPaint(painter: GridPainter(preset, pageWidth: p.width))),
           Positioned.fill(child:ValueListenableBuilder<int>(valueListenable:live,builder:(context,_,child)=>CustomPaint(
-            painter:InkPainter(p,c,selected:selected,editingText:_inlineObject?.id,draft:heldShape == null ? draft : null,heldShape:heldShape,selection:points.map((p)=>p.offset).toList(),
+            painter:InkPainter(p,c,selected:selected,editingText:_inlineObject?.id,draft:heldShape == null ? draft : null,heldShape:heldShape,shapeDraft:_shapeDraft,selection:points.map((p)=>p.offset).toList(),
               scale:scale,guides:guides,effectStep:widget.effectStep,presenting:widget.presenting,readOnly:widget.readOnly,transitionIndex:transitionIndex,progress:effectAnimation.value,transitionForward:transitionForward)))) ,
           for(final o in p.objects.where((o)=>o.hasRasterAppearance && (widget.readOnly || !c.hideInk || !o.annotation && o.sourceRect == null)))
             AnimatedBuilder(animation:effectAnimation,builder:(context,_){
@@ -220,6 +228,11 @@ class _PageSurfaceState extends State<PageSurface> with TickerProviderStateMixin
       eraseRestore = c.settings['returnToPen'] == true && c.tool == InkTool.eraser ? c.toolBeforeEraser : null;
       c.checkpoint(widget.documentId);erasing=true;_erase(start!);
     }
+    else if(tool==InkTool.shape && _stampShape){
+      _shapeDraft.add(_stampAt(start!));
+      _nextStamp = math.max(5, _shapeDraft.first.width * 1.15);
+      live.value++;
+    }
     else if(tool==InkTool.text){pointer=null;_newText(start!);}
     else if(tool==InkTool.lasso||tool==InkTool.rectangleSelect){
       final hit = page.objects.reversed.where((object) =>
@@ -256,7 +269,11 @@ class _PageSurfaceState extends State<PageSurface> with TickerProviderStateMixin
       return;
     }
     if (c.tool == InkTool.shape && start != null) {
-      heldShape = (p - start!).distance * scale >= 5 ? _shapeObject(start!, p) : null;
+      if (_shapeDraft.isNotEmpty) {
+        _addShapeStamps(p - delta, p);
+      } else {
+        heldShape = (p - start!).distance * scale >= 5 ? _shapeObject(start!, p) : null;
+      }
       live.value++;
       return;
     }
@@ -394,7 +411,12 @@ class _PageSurfaceState extends State<PageSurface> with TickerProviderStateMixin
         ).map((stroke) => stroke.id));
       }
     }else if(c.tool==InkTool.shape&&start!=null&&last!=null){
-      _placeShape(start!, last!);
+      if (_shapeDraft.isNotEmpty) {
+        _addShapeStamps(last!, local(e.localPosition));
+        _commitStamps();
+      } else {
+        _placeShape(start!, last!);
+      }
     }else if(c.tool==InkTool.figure&&start!=null&&last!=null){
       final r=Rect.fromPoints(start!,last!).intersect(Rect.fromLTWH(0,0,page.width,page.height));
       if(r.width>8&&r.height>8)await _figure(r);
@@ -402,6 +424,44 @@ class _PageSurfaceState extends State<PageSurface> with TickerProviderStateMixin
     _reset();c.changed();
     if(selected.isNotEmpty&&mounted&&(c.tool==InkTool.lasso||c.tool==InkTool.rectangleSelect))_selectionMenu();
   }
+  PageObject _stampAt(Offset center) {
+    final template = _shapeDraft.firstOrNull;
+    if (template != null) {
+      return PageObject(kind: 'shape', annotation: true, shape: template.shape,
+        x: center.dx - template.width / 2, y: center.dy - template.height / 2,
+        width: template.width, height: template.height, lineWidth: template.lineWidth,
+        lineStyle: template.lineStyle, color: template.color, fillColor: template.fillColor, fillet: template.fillet);
+    }
+    final size = number(c.settings['shapeSize'], 56).clamp(5.0, 150.0);
+    final aspect = c.shape == 'rectangle' || c.shape == 'ellipse' ? .68 : 1.0;
+    final half = Offset(size / 2, size * aspect / 2);
+    return _shapeObject(center - half, center + half);
+  }
+
+  void _addShapeStamps(Offset from, Offset to) {
+    final delta = to - from;
+    final distance = delta.distance;
+    if (distance < .001) return;
+    final spacing = math.max(5, _shapeDraft.first.width * 1.15);
+    while (_nextStamp <= distance) {
+      final center = from + delta * (_nextStamp / distance);
+      if (center.dx >= 0 && center.dx <= page.width && center.dy >= 0 && center.dy <= page.height) {
+        _shapeDraft.add(_stampAt(center));
+      }
+      _nextStamp += spacing;
+    }
+    _nextStamp -= distance;
+  }
+
+  void _commitStamps() {
+    if (_shapeDraft.isEmpty || c.locked) return;
+    c.checkpoint(widget.documentId);
+    page.objects.addAll(_shapeDraft);
+    selected..clear()..add(_shapeDraft.last.id);
+    _shapeDraft.clear();
+    c.rememberTool();
+  }
+
   void _placeShape(Offset from, Offset to) {
     final bounds = Rect.fromPoints(from, to);
     if (bounds.longestSide * scale < 5) {
@@ -434,7 +494,9 @@ class _PageSurfaceState extends State<PageSurface> with TickerProviderStateMixin
           Offset(from.dx <= to.dx ? 1 : 0, from.dy <= to.dy ? 1 : 0)] : <Offset>[];
     return PageObject(kind: 'shape', annotation: true, shape: c.shape,
       x: size.left, y: size.top, width: math.max(size.width, 1), height: math.max(size.height, 1),
-      color: c.color, lineWidth: c.width, vertices: vertices,
+      color: c.color, lineWidth: c.width.clamp(1.0, 8.0), vertices: vertices,
+      fillet: _stampShape && c.shape != 'circle' && c.shape != 'ellipse'
+        ? number(c.settings['shapeFillet'], 0).clamp(0.0, 75.0) : null,
       lineStyle: c.settings['shapeStroke'] as String? ?? 'solid',
       fillColor: fill == 'filled' ? fillColor : fill == 'light'
         ? Color(fillColor).withValues(alpha: .22).toARGB32() : null);
@@ -503,16 +565,6 @@ class _PageSurfaceState extends State<PageSurface> with TickerProviderStateMixin
               object.x = before.dx + shift.dx - width / 2;
               object.y = before.dy + shift.dy - height / 2;
             }),
-      if (rectangular)
-        for (var i = 0; i < vertices.length && i < 4; i++)
-          handle(onScreen(center + Offset(signs[i].dx * (visualWidth + 23 / scale),
-              signs[i].dy * (visualHeight + 23 / scale))), '모서리 둥글기 ${i + 1}', Icons.rounded_corner,
-            circle: true, move: (event) {
-              final delta = rotate(event.delta / scale, -object.rotation);
-              if (object.corners.length != 4) object.corners = List.filled(4, 0.0);
-              final outward = (delta.dx * signs[i].dx + delta.dy * signs[i].dy) / 2;
-              object.corners[i] = (object.corners[i] + outward).clamp(0, object.rect.shortestSide / 2);
-            }),
       if (line || !ellipse && !rectangular)
         for (var i = 0; i < vertices.length; i++)
           handle(onScreen(rect.topLeft + vertices[i]), line ? '선 끝점 ${i + 1}' : '꼭짓점 ${i + 1}',
@@ -557,6 +609,8 @@ class _PageSurfaceState extends State<PageSurface> with TickerProviderStateMixin
     final weight = TextEditingController(text: object.lineWidth.toStringAsFixed(1));
     var color = object.color;
     var fill = object.fillColor;
+    var fillet = object.fillet;
+    var stroke = object.lineStyle;
     final accepted = await panel<bool>(context, '도형 속성', (ctx) => StatefulBuilder(
       builder: (context, update) {
         Widget field(String label, TextEditingController input) => Expanded(child: TextField(
@@ -567,6 +621,17 @@ class _PageSurfaceState extends State<PageSurface> with TickerProviderStateMixin
           Row(children: [field('너비 (pt)', width), const SizedBox(width: 8), field('높이 (pt)', height)]),
           const SizedBox(height: 8),
           Row(children: [field('회전 (°)', rotation), const SizedBox(width: 8), field('선 굵기 (pt)', weight)]),
+          if (object.acceptsFillet)
+            Row(children: [
+              const Text('전체 필렛'),
+              Expanded(child: Slider(value: (fillet ?? 0).clamp(0.0, 75.0), max: 75, divisions: 75,
+                label: '${(fillet ?? 0).round()} pt', onChanged: (value) => update(() => fillet = value))),
+            ]),
+          DropdownButton<String>(value: stroke, items: const [
+            DropdownMenuItem(value: 'solid', child: Text('실선')),
+            DropdownMenuItem(value: 'dash', child: Text('파선')),
+            DropdownMenuItem(value: 'dot', child: Text('점선')),
+          ], onChanged: (value) { if (value != null) update(() => stroke = value); }),
           Wrap(children: [
             TextButton(onPressed: () async {
               final chosen = await colorPanel(context, c, initial: color);
@@ -596,6 +661,8 @@ class _PageSurfaceState extends State<PageSurface> with TickerProviderStateMixin
         target.lineWidth = numeric(weight, target.lineWidth, .1, 72);
         target.color = color;
         target.fillColor = fill;
+        target.fillet = fillet;
+        target.lineStyle = stroke;
       }, documentId: widget.documentId, pageId: widget.pageId);
     }
     Future<void>.delayed(const Duration(milliseconds: 400), () {
@@ -654,6 +721,7 @@ class _PageSurfaceState extends State<PageSurface> with TickerProviderStateMixin
     holdTimer?.cancel();
     points = []; draft = null; start = null; last = null; guides = [];
     heldShape = null; heldHighlight = false; holdAnchor = null;
+    _shapeDraft.clear(); _nextStamp = 0;
     live.value++;
   }
 
@@ -674,7 +742,7 @@ class _PageSurfaceState extends State<PageSurface> with TickerProviderStateMixin
     if (store == null || c.locked) return;
     final originalPage = page;
     final result = await editEquation(context,
-        source: object.text, paper: Color(originalPage.paperColor), ink: Color(object.color));
+        source: object.text, leftHand: c.leftHand, paper: Color(originalPage.paperColor), ink: Color(object.color));
     if (!mounted || result == null || c.locked || result.source == object.text) return;
     try {
       final asset = await store.putBlob(result.png);
@@ -1092,9 +1160,9 @@ class PaperPainter extends CustomPainter {
 class InkPainter extends CustomPainter {
   final String? editingText;
   final NotePage page;final WorkspaceController controller;
-  final Set<String> selected;final InkStroke? draft;final PageObject? heldShape;final List<Offset> selection,guides;
+  final Set<String> selected;final InkStroke? draft;final PageObject? heldShape;final List<PageObject> shapeDraft;final List<Offset> selection,guides;
   final double scale,progress;final int effectStep,transitionIndex;final bool presenting,transitionForward,readOnly;
-  InkPainter(this.page,this.controller,{this.editingText,this.selected=const {},this.draft,this.heldShape,this.selection=const [],this.scale=1,this.guides=const [],this.effectStep=999,this.presenting=false,this.readOnly=false,this.progress=1,this.transitionIndex=-1,this.transitionForward=true});
+  InkPainter(this.page,this.controller,{this.editingText,this.selected=const {},this.draft,this.heldShape,this.shapeDraft=const [],this.selection=const [],this.scale=1,this.guides=const [],this.effectStep=999,this.presenting=false,this.readOnly=false,this.progress=1,this.transitionIndex=-1,this.transitionForward=true});
   @override void paint(Canvas canvas,Size size) {
     canvas.save();canvas.scale(scale);
     final focus=controller.session['focusHit'] as Map?;
@@ -1105,6 +1173,7 @@ class InkPainter extends CustomPainter {
     for (final o in [
       ...page.objects.where((o) => o.kind != 'mask' && o.id != editingText && (readOnly || !controller.hideInk || !o.annotation)),
       if (heldShape != null && !controller.hideInk) heldShape!,
+      if (!controller.hideInk) ...shapeDraft,
     ]) {
       final style=presenting?objectAnimation(o,page,effectStep,transitionIndex,progress,transitionForward):(true,1.0,0.0);
       if(!style.$1||style.$2<=0)continue;
@@ -1275,14 +1344,43 @@ class InkPainter extends CustomPainter {
         }
       } else {
         for (var i = 0; i < points.length; i++) {
-          final before = points[(i - 1 + points.length) % points.length] - points[i];
-          final after = points[(i + 1) % points.length] - points[i];
-          final radius = math.min(i < object.corners.length ? object.corners[i] : 0.0,
-            math.min(before.distance, after.distance) / 2);
-          final a = points[i] + (before.distance > 0 ? before / before.distance * radius : Offset.zero);
-          final b = points[i] + (after.distance > 0 ? after / after.distance * radius : Offset.zero);
-          if (i == 0) { path.moveTo(a.dx, a.dy); } else { path.lineTo(a.dx, a.dy); }
-          path.quadraticBezierTo(points[i].dx, points[i].dy, b.dx, b.dy);
+          final vertex = points[i];
+          final before = points[(i - 1 + points.length) % points.length] - vertex;
+          final after = points[(i + 1) % points.length] - vertex;
+          final limit = math.min(before.distance, after.distance) / 2;
+          void lineTo(Offset point) {
+            if (i == 0) {
+              path.moveTo(point.dx, point.dy);
+            } else {
+              path.lineTo(point.dx, point.dy);
+            }
+          }
+
+          if (limit < 1e-6) {
+            lineTo(vertex);
+            continue;
+          }
+          final incoming = before / before.distance, outgoing = after / after.distance;
+          final legacy = i < object.corners.length ? object.corners[i] : 0.0;
+          if (object.fillet == null) {
+            final offset = legacy.clamp(0.0, limit);
+            final a = vertex + incoming * offset, b = vertex + outgoing * offset;
+            lineTo(a);
+            path.quadraticBezierTo(vertex.dx, vertex.dy, b.dx, b.dy);
+            continue;
+          }
+
+          final angle = math.acos((incoming.dx * outgoing.dx + incoming.dy * outgoing.dy).clamp(-1.0, 1.0));
+          final cross = incoming.dx * outgoing.dy - incoming.dy * outgoing.dx;
+          if (cross.abs() < 1e-6 || object.fillet! <= 0) {
+            lineTo(vertex);
+            continue;
+          }
+          final tangent = math.tan(angle / 2);
+          final setback = math.min(limit, object.fillet! / tangent);
+          final a = vertex + incoming * setback, b = vertex + outgoing * setback;
+          lineTo(a);
+          path.arcToPoint(b, radius: Radius.circular(setback * tangent), clockwise: cross < 0);
         }
         path.close();
       }

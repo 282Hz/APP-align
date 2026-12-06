@@ -163,7 +163,7 @@ class WorkspaceController extends ChangeNotifier {
   static const _presetKeys = {
     InkTool.pen: ['penPressure', 'autoUnderline'],
     InkTool.highlighter: ['highlightOpacity'],
-    InkTool.shape: ['shape', 'shapeFill', 'shapeStroke', 'shapeFillColor'],
+    InkTool.shape: ['shape', 'shapeFill', 'shapeStroke', 'shapeFillColor', 'shapeSize', 'shapeFillet'],
   };
 
   ToolPreset get currentPreset {
@@ -236,7 +236,7 @@ class WorkspaceController extends ChangeNotifier {
   }
   static const _documentToolKeys = [
     'tool', 'color', 'width', 'penPressure', 'autoUnderline', 'highlightOpacity',
-    'shape', 'shapeFill', 'shapeStroke', 'shapeFillColor', 'toolBeforeEraser',
+    'shape', 'shapeFill', 'shapeStroke', 'shapeFillColor', 'shapeSize', 'shapeFillet', 'toolBeforeEraser',
   ];
 
   Set<String> selectionFor(String documentId, String pageId) =>
@@ -425,8 +425,13 @@ class WorkspaceController extends ChangeNotifier {
   void redo(){_history(_redo,_undo);}
   void _history(Map<String,List<String>> from,Map<String,List<String>> to) {
     final doc=active;if(doc==null||from[doc.id]?.isNotEmpty!=true)return;
+    final index = pageIndex(doc.id);
+    final currentId = doc.pages[index].id;
     to.putIfAbsent(doc.id,()=>[]).add(jsonEncode(doc.toJson()));
-    data.documents[doc.id]=NoteDocument.fromJson(jsonDecode(from[doc.id]!.removeLast()));changed();
+    final restored = NoteDocument.fromJson(jsonDecode(from[doc.id]!.removeLast()));
+    data.documents[doc.id] = restored;
+    final restoredIndex = restored.pages.indexWhere((page) => page.id == currentId);
+    setPage(restoredIndex < 0 ? index : restoredIndex, doc.id);
   }
   void mutatePage(void Function(NotePage) change,{String? documentId,String? pageId}) {
     if(locked)return;final d=data.documents[documentId??activeId];if(d==null)return;
@@ -473,6 +478,7 @@ class WorkspaceController extends ChangeNotifier {
     final before = original.take(index).where((p)=>ids.contains(p.id)).length;
     final ordered = original.where((p)=>!ids.contains(p.id)).toList();
     ordered.insertAll((index-before).clamp(0,ordered.length),moving);
+    if (original.indexed.every((entry) => identical(entry.$2, ordered[entry.$1]))) return;
     replacePageOrder(d.id, original, ordered);
   }
   @override void dispose(){_disposed=true;_saveTimer?.cancel();super.dispose();}

@@ -174,33 +174,56 @@ class DocumentTextController extends TextEditingController {
     return null;
   }
 
-  void toggleLinePrefix(String mode) {
+  static final _indent = RegExp(r'^ {2}');
+  static final _list = RegExp(r'^(?:[•☐☑] |\d+\. )');
+
+  ({int start, List<String> lines})? _selectedLines() {
     final range = selection;
-    if (!range.isValid || range.end > text.length) return;
+    if (!range.isValid || range.end > text.length) return null;
     final start = range.start == 0 ? 0 : text.lastIndexOf('\n', range.start - 1) + 1;
-    final nextLine = text.indexOf('\n', range.end);
+    final last = !range.isCollapsed && text[range.end - 1] == '\n' ? range.end - 1 : range.end;
+    final nextLine = text.indexOf('\n', last);
     final end = nextLine < 0 ? text.length : nextLine;
-    final lines = text.substring(start, end).split('\n');
-    final leading = RegExp(r'^(?:[•☐☑] |\d+\. | {2})');
-    final prefixes = <String>[
-      for (var i = 0; i < lines.length; i++)
-        switch (mode) {
-          'bullet' => '• ', 'number' => '${i + 1}. ', 'check' => lines[i].startsWith('☐ ') ? '☑ ' : '☐ ',
-          'indent' => '  ', _ => '',
-        },
-    ];
-    final clear = mode != 'none' && mode != 'check' &&
-        List.generate(lines.length, (i) => lines[i].startsWith(prefixes[i])).every((value) => value);
-    var position = end;
-    for (var i = lines.length - 1; i >= 0; i--) {
-      position -= lines[i].length;
-      final old = leading.firstMatch(lines[i])?.group(0) ?? '';
-      final prefix = clear ? '' : prefixes[i];
-      final updated = text.replaceRange(position, position + old.length, prefix);
-      value = TextEditingValue(text: updated, selection: TextSelection.collapsed(
-        offset: position + prefix.length));
+    return (start: start, lines: text.substring(start, end).split('\n'));
+  }
+
+  bool hasLinePrefix(String mode) => _selectedLines()?.lines.every((line) {
+    if (mode == 'indent') return _indent.hasMatch(line);
+    final content = line.replaceFirst(_indent, '');
+    return switch (mode) {
+      'bullet' => content.startsWith('• '),
+      'number' => RegExp(r'^\d+\. ').hasMatch(content),
+      'check' => content.startsWith('☐ ') || content.startsWith('☑ '),
+      _ => false,
+    };
+  }) ?? false;
+
+  void toggleLinePrefix(String mode) {
+    final target = _selectedLines();
+    if (target == null) return;
+    final remove = hasLinePrefix(mode);
+    var base = selection.baseOffset, extent = selection.extentOffset;
+    var position = target.start + target.lines.join('\n').length;
+    for (var index = target.lines.length - 1; index >= 0; index--) {
+      final line = target.lines[index];
+      position -= line.length;
+      final indentation = _indent.firstMatch(line)?.end ?? 0;
+      final insertion = mode == 'indent' ? position : position + indentation;
+      final length = mode == 'indent'
+          ? (remove ? indentation : 0)
+          : (_list.firstMatch(line.substring(indentation))?.end ?? 0);
+      final prefix = remove ? '' : switch (mode) {
+        'indent' => '  ', 'bullet' => '• ', 'number' => '${index + 1}. ', 'check' => '☐ ', _ => '',
+      };
+      int shift(int offset) => offset < insertion ? offset :
+        offset < insertion + length ? insertion + prefix.length : offset + prefix.length - length;
+      base = shift(base);
+      extent = shift(extent);
+      final updated = text.replaceRange(insertion, insertion + length, prefix);
+      value = TextEditingValue(text: updated);
       position--;
     }
+    selection = TextSelection(baseOffset: base, extentOffset: extent);
   }
 
   @override

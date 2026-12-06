@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'package:flutter/material.dart';
+import 'package:flutter/gestures.dart';
 import 'package:flutter/services.dart';
 import '../../app/theme.dart';
 import '../../services/pdf_service.dart';
@@ -15,6 +16,8 @@ class PresentationView extends StatefulWidget {
 class _PresentationViewState extends State<PresentationView> {
   WorkspaceController get c=>widget.controller;
   int index=0,step=0;
+  int _pageDirection = 1;
+  double _pageDrag = 0;
   bool chrome=true;
   double ratio=.35;
   Timer? hide,automatic;
@@ -23,16 +26,47 @@ class _PresentationViewState extends State<PresentationView> {
   void _schedule(){automatic?.cancel();final effects=c.active!.pages[index].effects;
     if(step<effects.length&&effects[step].automatic)automatic=Timer(Duration(milliseconds:effects[step].milliseconds),next);}
   void next(){setState((){final page=c.active!.pages[index];if(step<page.effects.length){step++;}
-    else if(index<c.active!.pages.length-1){index++;step=0;c.setPage(index);}});_schedule();}
-  void previous(){automatic?.cancel();setState((){if(step>0){step--;}else if(index>0){index--;step=c.active!.pages[index].effects.length;c.setPage(index);}});}
+    else if(index<c.active!.pages.length-1){_pageDirection = 1;index++;step=0;c.setPage(index);}});_schedule();}
+  void previous(){automatic?.cancel();setState((){if(step>0){step--;}else if(index>0){_pageDirection = -1;index--;step=c.active!.pages[index].effects.length;c.setPage(index);}});}
   @override void dispose(){hide?.cancel();automatic?.cancel();super.dispose();}
   @override Widget build(BuildContext context){
     final doc=c.active!,page=doc.pages[index],showScript=c.session['presentScript']==true;
-    Widget slide=LayoutBuilder(builder:(context,box)=>GestureDetector(behavior:HitTestBehavior.opaque,onTapUp:(d){
-      if(c.laser){_show();return;}if(d.localPosition.dx<box.maxWidth*.3)previous();else next();_show();
-    },child:Center(child:AspectRatio(aspectRatio:page.displayWidth/page.displayHeight,
-      child:RotatedBox(quarterTurns:page.quarterTurns,child:AnimatedSwitcher(duration:const Duration(milliseconds:250),child:PageSurface(key:ValueKey(page.id),
-        controller:c,documentId:doc.id,pageId:page.id,pdf:widget.pdf,presenting:true,effectStep:step)))))));
+    Widget slide = LayoutBuilder(builder: (context, box) => GestureDetector(
+      behavior: HitTestBehavior.opaque,
+      dragStartBehavior: DragStartBehavior.down,
+      onHorizontalDragStart: c.laser ? null : (_) => _pageDrag = 0,
+      onHorizontalDragUpdate: c.laser ? null : (event) => _pageDrag += event.primaryDelta ?? 0,
+      onHorizontalDragEnd: c.laser ? null : (event) {
+        final velocity = event.primaryVelocity ?? 0;
+        if (_pageDrag.abs() > 65 || velocity.abs() > 160) {
+          final direction = _pageDrag.abs() > 65 ? _pageDrag : velocity;
+          direction < 0 ? next() : previous();
+          _show();
+        }
+      },
+      onTapUp: (event) {
+        if (!c.laser) {
+          event.localPosition.dx < box.maxWidth * .3 ? previous() : next();
+        }
+        _show();
+      },
+      child: Center(child: AspectRatio(aspectRatio: page.displayWidth / page.displayHeight,
+        child: ClipRect(child: AnimatedSwitcher(
+          duration: MediaQuery.disableAnimationsOf(context) ? Duration.zero : motion,
+          switchInCurve: Curves.easeOutCubic, switchOutCurve: Curves.easeOutCubic,
+          transitionBuilder: (child, animation) {
+            final direction = _pageDirection;
+            return AnimatedBuilder(animation: animation, child: child, builder: (context, child) =>
+              Opacity(opacity: animation.value,
+                child: Transform.translate(offset: Offset(direction * 22 * (1 - animation.value), 0), child: child)),
+            );
+          },
+          child: RotatedBox(key: ValueKey(page.id), quarterTurns: page.quarterTurns,
+            child: PageSurface(controller: c, documentId: doc.id, pageId: page.id,
+              pdf: widget.pdf, presenting: true, effectStep: step)),
+        )),
+      )),
+    ));
     Widget script=Material(color:Theme.of(context).colorScheme.surface,child:SingleChildScrollView(padding:const EdgeInsets.all(24),
       child:SelectableText(page.script,style:TextStyle(
         fontSize: [16.0, 20.0, 26.0][((c.settings['scriptTextSize'] as int?) ?? 1).clamp(0, 2)], height: 1.65))));
