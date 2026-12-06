@@ -360,6 +360,7 @@ void main() {
     await tester.longPress(mode);
     await tester.pumpAndSettle();
     expect(c.leftHand, isFalse);
+    expect(tester.getRect(find.text('오른손잡이용')).bottom, lessThan(tester.getTopLeft(mode).dy));
     await captureReview(tester, 'design-handedness-menu');
     await tester.tap(find.text('왼손잡이용'));
     await tester.pumpAndSettle();

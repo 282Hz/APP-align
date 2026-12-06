@@ -3,8 +3,11 @@ import 'package:flutter/material.dart';
 import '../app/theme.dart';
 import '../services/workspace_controller.dart';
 
-Future<T?> panel<T>(BuildContext context,String title,Widget Function(BuildContext) builder) =>
+Future<T?> panel<T>(BuildContext context, String title, Widget Function(BuildContext) builder, {
+  Color? barrierColor,
+}) =>
   showModalBottomSheet<T>(context:context,isScrollControlled:true,useSafeArea:true,
+    barrierColor: barrierColor ?? const Color(0x38000000),
     constraints:const BoxConstraints(maxWidth:680),builder:(context)=>Padding(
       padding:EdgeInsets.only(bottom:MediaQuery.viewInsetsOf(context).bottom),
       child:ConstrainedBox(constraints:BoxConstraints(maxHeight:MediaQuery.sizeOf(context).height*.88),
@@ -13,6 +16,13 @@ Future<T?> panel<T>(BuildContext context,String title,Widget Function(BuildConte
             Expanded(child:Text(title,style:Theme.of(context).textTheme.titleMedium)),
             IconButton(tooltip:'닫기',onPressed:()=>Navigator.pop(context),icon:const Icon(Icons.close))])),
           Flexible(child:SingleChildScrollView(padding:const EdgeInsets.fromLTRB(18,4,18,16),child:builder(context)))]))));
+
+ButtonStyle tonalActionStyle(BuildContext context) {
+  final colors = Theme.of(context).colorScheme;
+  return FilledButton.styleFrom(
+    backgroundColor: colors.secondaryContainer, foregroundColor: colors.onSecondaryContainer,
+  );
+}
 
 Future<String?> askText(BuildContext context,String title,{String value='',String label='이름',bool multiline=false}) async {
   final input=TextEditingController(text:value);

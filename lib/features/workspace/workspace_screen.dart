@@ -123,6 +123,7 @@ class _WorkspaceScreenState extends State<WorkspaceScreen> with WidgetsBindingOb
                 if (immersive) Positioned(
                   left: left ? 12 : null, right: left ? null : 12, bottom: 12,
                   child: FilledButton.tonalIcon(
+                    style: tonalActionStyle(context),
                     onPressed: () => setState(() => immersive = false),
                     icon: const Icon(Icons.fullscreen_exit, size: 18), label: const Text('확대 해제')),
                 ),
@@ -604,8 +605,8 @@ class _WorkspaceScreenState extends State<WorkspaceScreen> with WidgetsBindingOb
         ]);
       }),
       Wrap(spacing: 6, children: [
-        FilledButton.tonal(onPressed: () => _applyGrid(selected, false), child: const Text('현재 창에 설정')),
-        FilledButton.tonal(onPressed: () => _applyGrid(selected, true), child: const Text('모든 창에 설정')),
+        FilledButton.tonal(style: tonalActionStyle(context), onPressed: () => _applyGrid(selected, false), child: const Text('현재 창에 설정')),
+        FilledButton(onPressed: () => _applyGrid(selected, true), child: const Text('모든 창에 설정')),
       ]),
     ]));
   }
@@ -695,7 +696,7 @@ class _WorkspaceScreenState extends State<WorkspaceScreen> with WidgetsBindingOb
             onChanged: (value) { if (value != null) update(() => background = value); }),
         ]),
         Row(mainAxisAlignment: MainAxisAlignment.end, children: [
-          FilledButton.tonal(onPressed: () => Navigator.pop(ctx), child: const Text('취소')),
+          FilledButton.tonal(style: tonalActionStyle(context), onPressed: () => Navigator.pop(ctx), child: const Text('취소')),
           const SizedBox(width: 7),
           FilledButton(onPressed: () {
             final size = _paperSize(paper, landscape);
@@ -713,7 +714,7 @@ class _WorkspaceScreenState extends State<WorkspaceScreen> with WidgetsBindingOb
   Future<void> _handedness() async {
     final box = modeButton.currentContext?.findRenderObject() as RenderBox?;
     if (box == null) return;
-    final origin = box.localToGlobal(Offset(c.leftHand ? 0 : box.size.width, -4));
+    final origin = box.localToGlobal(Offset(c.leftHand ? 0 : box.size.width, -108));
     final choice = await contextMenu<bool>(context, origin, [
       for (final left in [true, false])
         PopupMenuItem(value: left, child: Row(mainAxisSize: MainAxisSize.min, children: [
@@ -1172,7 +1173,7 @@ class _WorkspaceScreenState extends State<WorkspaceScreen> with WidgetsBindingOb
         if (image) _segments('화질', exportWidth, const [(1800.0, '표준'), (3000.0, '고화질')],
           (value) => setState(() => exportWidth = value)),
         Row(mainAxisAlignment: MainAxisAlignment.end, children: [
-          FilledButton.tonal(onPressed: () => _sendExport(exportFormat), child: const Text('파일 저장')),
+          FilledButton.tonal(style: tonalActionStyle(context), onPressed: () => _sendExport(exportFormat), child: const Text('파일 저장')),
           const SizedBox(width: 7),
           FilledButton(onPressed: () => _sendExport(exportFormat, share: true), child: const Text('공유')),
         ]),
@@ -1351,7 +1352,7 @@ class _WorkspaceScreenState extends State<WorkspaceScreen> with WidgetsBindingOb
           ],
         ),
         Row(mainAxisAlignment: MainAxisAlignment.end, children: [
-          FilledButton.tonal(onPressed: () => apply(false), child: const Text('현재 페이지')),
+          FilledButton.tonal(style: tonalActionStyle(context), onPressed: () => apply(false), child: const Text('현재 페이지')),
           const SizedBox(width: 7),
           FilledButton(onPressed: () => apply(true), child: const Text('전체 페이지')),
         ]),

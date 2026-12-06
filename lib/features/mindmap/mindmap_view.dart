@@ -33,7 +33,8 @@ Future<String?> _pickEmoji(BuildContext context, WorkspaceController c) async {
       Widget emoji(String value, String name) => IconButton(
         tooltip: name,
         onPressed: () => Navigator.pop(sheetContext, value),
-        icon: Text(value, style: const TextStyle(fontSize: 21)),
+        icon: Text(value, style: const TextStyle(fontSize: 21,
+          fontFamily: 'Segoe UI Emoji', fontFamilyFallback: ['Noto Color Emoji', 'Apple Color Emoji'])),
         constraints: const BoxConstraints.tightFor(width: 39, height: 38),
         padding: EdgeInsets.zero,
       );
@@ -53,11 +54,12 @@ Future<String?> _pickEmoji(BuildContext context, WorkspaceController c) async {
         ],
         Wrap(children: [for (final item in visible) emoji(item.$1, item.$2)]),
         Align(alignment: Alignment.centerRight, child: FilledButton.tonal(
+          style: tonalActionStyle(context),
           onPressed: () => Navigator.pop(sheetContext, ''), child: const Text('이모지 없음'),
         )),
       ]);
     },
-  ));
+  ), barrierColor: Colors.transparent);
 }
 
 Future<WorkspaceNode?> folderEditor(BuildContext context, WorkspaceController c, {
@@ -113,7 +115,7 @@ Future<WorkspaceNode?> folderEditor(BuildContext context, WorkspaceController c,
         ), onSubmitted: (_) => save()),
         const SizedBox(height: 10),
         Row(mainAxisAlignment: MainAxisAlignment.end, children: [
-          FilledButton.tonal(onPressed: () => Navigator.pop(sheetContext), child: const Text('취소')),
+          FilledButton.tonal(style: tonalActionStyle(context), onPressed: () => Navigator.pop(sheetContext), child: const Text('취소')),
           const SizedBox(width: 7),
           FilledButton(onPressed: save, child: const Text('저장')),
         ]),
@@ -394,7 +396,12 @@ class NodePainter extends CustomPainter {
     if (label.isNotEmpty) {
       final painter = TextPainter(
         text: TextSpan(text: label,
-          style: TextStyle(color: file && dark ? Colors.white70 : graphite, fontSize: size.width * (file ? .20 : .42), fontWeight: FontWeight.w700)),
+          style: TextStyle(
+            color: file && dark ? Colors.white70 : graphite,
+            fontFamily: file ? 'sans-serif' : 'Segoe UI Emoji',
+            fontFamilyFallback: file ? null : const ['Noto Color Emoji', 'Apple Color Emoji'],
+            fontSize: size.width * (file ? .20 : .42), fontWeight: FontWeight.w700,
+          )),
         textDirection: TextDirection.ltr, maxLines: 1, ellipsis: '…',
       )..layout(maxWidth: size.width * .65);
       painter.paint(canvas, Offset((size.width - painter.width) / 2, size.height * (file ? .54 : .60) - painter.height / 2));
