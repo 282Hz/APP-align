@@ -1,0 +1,188 @@
+import 'package:flutter/material.dart';
+
+import '../models/workspace.dart';
+
+TextAlign documentTextAlign(String value) => switch (value) {
+  'center' => TextAlign.center,
+  'right' => TextAlign.right,
+  _ => TextAlign.left,
+};
+
+TextStyle documentTextStyle(PageObject object, {double scale = 1, String? fallbackFont}) =>
+    TextStyle(
+      fontSize: object.fontSize * scale,
+      color: Color(object.color),
+      backgroundColor: object.textBackground == null ? null : Color(object.textBackground!),
+      height: object.lineHeight,
+      fontFamily: object.fontFamily ?? fallbackFont ?? 'sans-serif',
+      fontFamilyFallback: const ['Malgun Gothic', 'Noto Sans CJK KR'],
+      fontWeight: object.bold ? FontWeight.bold : FontWeight.normal,
+      fontStyle: object.italic ? FontStyle.italic : FontStyle.normal,
+      decoration: TextDecoration.combine([
+        if (object.underline) TextDecoration.underline,
+        if (object.strike) TextDecoration.lineThrough,
+      ]),
+    );
+
+TextSpan documentTextSpan(String text, List<DocumentTextRun> runs, TextStyle base,
+    {double scale = 1, TextRange composing = TextRange.empty}) {
+  if (text.isEmpty || runs.isEmpty && !composing.isValid) {
+    return TextSpan(text: text, style: base);
+  }
+  final boundaries = <int>{0, text.length};
+  for (final run in runs) {
+    boundaries
+      ..add(run.start.clamp(0, text.length))
+      ..add(run.end.clamp(0, text.length));
+  }
+  if (composing.isValid) {
+    boundaries
+      ..add(composing.start.clamp(0, text.length))
+      ..add(composing.end.clamp(0, text.length));
+  }
+  final offsets = boundaries.toList()..sort();
+  return TextSpan(style: base, children: [
+    for (var i = 0; i < offsets.length - 1; i++)
+      TextSpan(
+        text: text.substring(offsets[i], offsets[i + 1]),
+        style: _rangeStyle(runs, offsets[i], base, scale, composing),
+      ),
+  ]);
+}
+
+TextStyle? _rangeStyle(List<DocumentTextRun> runs, int offset, TextStyle base,
+    double scale, TextRange composing) {
+  final values = <String, Object>{};
+  for (final run in runs) {
+    if (run.start <= offset && offset < run.end) values.addAll(run.style);
+  }
+  final composingHere = composing.isValid && composing.start <= offset && offset < composing.end;
+  if (values.isEmpty && !composingHere) return null;
+  final underline = values['textUnderline'] as bool? ??
+      (base.decoration?.contains(TextDecoration.underline) ?? false);
+  final strike = values['textStrike'] as bool? ??
+      (base.decoration?.contains(TextDecoration.lineThrough) ?? false);
+  final weight = values['textBold'] as bool?;
+  final italic = values['textItalic'] as bool?;
+  final size = values['textSize'] as num?;
+  return TextStyle(
+    fontFamily: values['fontFamily'] as String?,
+    fontSize: size == null ? null : size.toDouble() * scale,
+    color: values['textColor'] is int ? Color(values['textColor'] as int) : null,
+    backgroundColor: values['textBackground'] is int ? Color(values['textBackground'] as int) : null,
+    fontWeight: weight == null ? null : weight ? FontWeight.bold : FontWeight.normal,
+    fontStyle: italic == null ? null : italic ? FontStyle.italic : FontStyle.normal,
+    decoration: TextDecoration.combine([
+      if (underline || composingHere) TextDecoration.underline,
+      if (strike) TextDecoration.lineThrough,
+    ]),
+  );
+}
+
+/// UTF-16 offsets use the same coordinate system as EditableText and the IME.
+class DocumentTextController extends TextEditingController {
+  List<DocumentTextRun> runs = [];
+  double scale = 1;
+
+  void load(PageObject object) {
+    value = TextEditingValue(
+      text: object.text, selection: TextSelection.collapsed(offset: object.text.length));
+    runs = List.of(object.textRuns);
+  }
+
+  @override
+  set value(TextEditingValue next) {
+    final previous = value.text;
+    if (next.text != previous && runs.isNotEmpty) {
+      var start = 0;
+      while (start < previous.length && start < next.text.length &&
+          previous.codeUnitAt(start) == next.text.codeUnitAt(start)) {
+        start++;
+      }
+      var oldEnd = previous.length;
+      var newEnd = next.text.length;
+      while (oldEnd > start && newEnd > start &&
+          previous.codeUnitAt(oldEnd - 1) == next.text.codeUnitAt(newEnd - 1)) {
+        oldEnd--;
+        newEnd--;
+      }
+      final shift = newEnd - oldEnd;
+      runs = [
+        for (final run in runs)
+          if (run.end <= start)
+            run
+          else if (run.start >= oldEnd)
+            DocumentTextRun(run.start + shift, run.end + shift, run.style)
+          else if (run.start < start || run.end > oldEnd)
+            DocumentTextRun(
+              run.start < start ? run.start : start,
+              run.end > oldEnd ? run.end + shift : newEnd, run.style),
+      ];
+    }
+    super.value = next;
+  }
+
+  bool apply(String key, Object value) {
+    final range = selection;
+    if (!range.isValid || range.isCollapsed || range.end > text.length) return false;
+    final next = <DocumentTextRun>[];
+    for (final run in runs) {
+      if (!run.style.containsKey(key) || run.end <= range.start || run.start >= range.end) {
+        next.add(run);
+        continue;
+      }
+      final start = run.start.clamp(range.start, range.end);
+      final end = run.end.clamp(range.start, range.end);
+      if (run.start < start) next.add(DocumentTextRun(run.start, start, run.style));
+      final rest = Map<String, Object>.of(run.style)..remove(key);
+      if (rest.isNotEmpty) next.add(DocumentTextRun(start, end, rest));
+      if (end < run.end) next.add(DocumentTextRun(end, run.end, run.style));
+    }
+    next.add(DocumentTextRun(range.start, range.end, {key: value}));
+    runs = next;
+    notifyListeners();
+    return true;
+  }
+
+  Object? atSelection(String key) {
+    if (!selection.isValid || selection.isCollapsed) return null;
+    for (final run in runs.reversed) {
+      if (run.start <= selection.start && run.end >= selection.end && run.style.containsKey(key)) return run.style[key];
+    }
+    return null;
+  }
+
+  void toggleLinePrefix(String mode) {
+    final range = selection;
+    if (!range.isValid || range.end > text.length) return;
+    final start = range.start == 0 ? 0 : text.lastIndexOf('\n', range.start - 1) + 1;
+    final nextLine = text.indexOf('\n', range.end);
+    final end = nextLine < 0 ? text.length : nextLine;
+    final lines = text.substring(start, end).split('\n');
+    final leading = RegExp(r'^(?:[•☐☑] |\d+\. | {2})');
+    final prefixes = <String>[
+      for (var i = 0; i < lines.length; i++)
+        switch (mode) {
+          'bullet' => '• ', 'number' => '${i + 1}. ', 'check' => lines[i].startsWith('☐ ') ? '☑ ' : '☐ ',
+          'indent' => '  ', _ => '',
+        },
+    ];
+    final clear = mode != 'none' && mode != 'check' &&
+        List.generate(lines.length, (i) => lines[i].startsWith(prefixes[i])).every((value) => value);
+    var position = end;
+    for (var i = lines.length - 1; i >= 0; i--) {
+      position -= lines[i].length;
+      final old = leading.firstMatch(lines[i])?.group(0) ?? '';
+      final prefix = clear ? '' : prefixes[i];
+      final updated = text.replaceRange(position, position + old.length, prefix);
+      value = TextEditingValue(text: updated, selection: TextSelection.collapsed(
+        offset: position + prefix.length));
+      position--;
+    }
+  }
+
+  @override
+  TextSpan buildTextSpan({required BuildContext context, TextStyle? style, required bool withComposing}) =>
+      documentTextSpan(text, runs, style ?? const TextStyle(), scale: scale,
+        composing: withComposing && value.isComposingRangeValid ? value.composing : TextRange.empty);
+}

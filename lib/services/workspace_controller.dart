@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import '../core/ids.dart';
+import '../core/document_text.dart';
 import '../models/workspace.dart';
 import 'local_store.dart';
 
@@ -93,6 +94,22 @@ class WorkspaceController extends ChangeNotifier {
       saveError=null;
     }catch(e){saveError='저장 실패: $e';}
   }
+  DocumentTextController? inlineText;
+  VoidCallback? commitInlineText;
+
+  void textSetting(String key, Object? value) {
+    if (locked) return;
+    if (value != null && inlineText?.apply(key, value) == true) {
+      changed(save: false);
+      return;
+    }
+    setting(key, value);
+  }
+
+  void toggleTextSetting(String key) {
+    textSetting(key, (inlineText?.atSelection(key) ?? settings[key]) != true);
+  }
+
   void setting(String key,dynamic value){settings[key]=value;changed();}
   void state(String key,dynamic value){session[key]=value;changed();}
   void setPage(int index,[String? id]) {
@@ -212,18 +229,20 @@ class WorkspaceController extends ChangeNotifier {
   }
   void openDocument(String id) {
     if(!data.documents.containsKey(id))return;
+    if (activeId != id) commitInlineText?.call();
     final list=tabs;
     if(!list.contains(id))list.insert(activeId==null?list.length:list.indexOf(activeId!)+1,id);
     session.addAll({'tabs':list,'active':id,'documents':true});changed();
   }
   void activate(String id){if(activeId!=id){session['active']=id;changed();}}
   void closeDocument(String id) {
+    if (activeId == id) commitInlineText?.call();
     final list=tabs;final index=list.indexOf(id);list.remove(id);session['tabs']=list;
     if(session['split']==id||(session['splitPair'] as List? ?? []).contains(id)){session.remove('split');session.remove('splitPair');}
     if(activeId==id)session['active']=list.isEmpty?null:list[index.clamp(0,list.length-1)];
     if(list.isEmpty)session['documents']=false;changed();
   }
-  void focusFolder(String? id){session.addAll({'folder':id,'documents':false,'freeExplore':false});changed();}
+  void focusFolder(String? id){commitInlineText?.call();session.addAll({'folder':id,'documents':false,'freeExplore':false});changed();}
   WorkspaceNode? node(String? id)=>data.nodes.where((n)=>n.id==id).firstOrNull;
   List<WorkspaceNode> children(String? id)=>data.nodes.where((n)=>n.parentId==id).toList();
   List<WorkspaceNode> descendants(String id) {

@@ -5,6 +5,7 @@ import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import '../../app/theme.dart';
 import '../../core/ids.dart';
+import '../../core/document_text.dart';
 import '../../core/ink_engine.dart';
 import '../../models/workspace.dart';
 import '../../services/pdf_service.dart';
@@ -42,7 +43,7 @@ class _PageSurfaceState extends State<PageSurface> with TickerProviderStateMixin
   }
   List<InkPoint> points=[];
   final selected=<String>{};
-  final _inlineText = TextEditingController();
+  final _inlineText = DocumentTextController();
   final _inlineFocus = FocusNode();
   final _inlineKey = GlobalKey();
   PageObject? _inlineObject;
@@ -65,7 +66,7 @@ class _PageSurfaceState extends State<PageSurface> with TickerProviderStateMixin
   PageObject? heldShape;
   Offset? holdAnchor;
   bool heldHighlight = false;
-  @override void dispose(){_inlineFocus.removeListener(_inlineFocusChanged);_inlineFocus.dispose();_inlineText.dispose();effectAnimation.dispose();laserFade.dispose();live.dispose();laserTimer?.cancel();holdTimer?.cancel();super.dispose();}
+  @override void dispose(){_releaseInlineEditor();_inlineFocus.removeListener(_inlineFocusChanged);_inlineFocus.dispose();_inlineText.dispose();effectAnimation.dispose();laserFade.dispose();live.dispose();laserTimer?.cancel();holdTimer?.cancel();super.dispose();}
   Offset local(Offset p)=>p/scale;
   bool accepts(PointerEvent event) {
     if (widget.thumbnail || widget.presenting || widget.readOnly || c.locked) return false;
@@ -78,7 +79,7 @@ class _PageSurfaceState extends State<PageSurface> with TickerProviderStateMixin
     };
   }
   @override Widget build(BuildContext context)=>LayoutBuilder(builder:(context,box){
-    final p=page;scale=box.maxWidth/p.width;
+    final p=page;scale=box.maxWidth/p.width;_inlineText.scale=scale;
     final key='${p.source}:${p.sourcePage}:${p.sourceScale}:${p.sourceX}:${p.sourceY}:${(box.maxWidth*MediaQuery.devicePixelRatioOf(context)).round()}';
     if(_sourceKey!=key){_sourceKey=key;_image=widget.pdf?.render(p,width:box.maxWidth*MediaQuery.devicePixelRatioOf(context));_text=null;}
     return Listener(onPointerDown:_down,onPointerMove:_move,onPointerUp: (event) { if (laserPointer == event.pointer) laserPointer = null; _up(event); },
@@ -152,6 +153,10 @@ class _PageSurfaceState extends State<PageSurface> with TickerProviderStateMixin
               style: TextStyle(
                 fontFamily: c.settings['fontFamily'] as String? ?? editing.fontFamily,
                 color: Color(c.settings['textColor'] as int? ?? editing.color),
+                backgroundColor: switch (c.settings['textBackground'] as int? ?? editing.textBackground) {
+                  final int color => Color(color),
+                  null => null,
+                },
                 fontSize: number(c.settings['textSize'], editing.fontSize) * scale,
                 height: number(c.settings['textLineHeight'], editing.lineHeight),
                 fontWeight: (c.settings['textBold'] as bool? ?? editing.bold) ? FontWeight.bold : FontWeight.normal,
@@ -710,10 +715,13 @@ class _PageSurfaceState extends State<PageSurface> with TickerProviderStateMixin
       y: at.dy.clamp(0.0, math.max(0.0, page.height - 28)),
       width: width, height: 80, annotation: true, color: c.color,
     );
-    _inlineText.text = object.text;
-    _inlineText.selection = TextSelection.collapsed(offset: object.text.length);
+    c.commitInlineText?.call();
+    _inlineText.load(object);
+    c.inlineText = _inlineText;
+    c.commitInlineText = _commitInlineEditor;
     setState(() { _inlineObject = object; _inlineNew = previous == null; });
     _inlineFocus.requestFocus();
+    c.changed(save: false);
     WidgetsBinding.instance.addPostFrameCallback((_) {
       final context = _inlineKey.currentContext;
       if (context != null) Scrollable.ensureVisible(context,
@@ -721,24 +729,49 @@ class _PageSurfaceState extends State<PageSurface> with TickerProviderStateMixin
     });
   }
 
+  void _releaseInlineEditor() {
+    if (identical(c.inlineText, _inlineText)) {
+      c.inlineText = null;
+      c.commitInlineText = null;
+    }
+  }
+
   void _inlineFocusChanged() {
+    if (!_inlineFocus.hasFocus) _commitInlineEditor();
+  }
+
+  void _commitInlineEditor() {
     final object = _inlineObject;
-    if (_inlineFocus.hasFocus || !mounted || object == null) return;
-    final value = _inlineText.text.trim();
+    if (!mounted || object == null) return;
+    final value = _inlineText.text;
+    _releaseInlineEditor();
     setState(() => _inlineObject = null);
-    if (value.isEmpty || c.locked) return;
+    _inlineFocus.unfocus();
+    if (value.trim().isEmpty || c.locked) {
+      c.changed(save: false);
+      return;
+    }
     c.mutatePage((page) {
       object
         ..text = value
+        ..textRuns = List.of(_inlineText.runs)
         ..fontSize = number(c.settings['textSize'], object.fontSize)
         ..lineHeight = number(c.settings['textLineHeight'], object.lineHeight)
         ..fontFamily = c.settings['fontFamily'] as String? ?? object.fontFamily
         ..color = c.settings['textColor'] as int? ?? object.color
+        ..textBackground = c.settings['textBackground'] as int? ?? object.textBackground
         ..align = c.settings['textAlign'] as String? ?? object.align
         ..bold = c.settings['textBold'] as bool? ?? object.bold
         ..italic = c.settings['textItalic'] as bool? ?? object.italic
         ..underline = c.settings['textUnderline'] as bool? ?? object.underline
         ..strike = c.settings['textStrike'] as bool? ?? object.strike;
+      final layout = TextPainter(
+        text: documentTextSpan(object.text, object.textRuns, documentTextStyle(object)),
+        textDirection: TextDirection.ltr,
+        textAlign: documentTextAlign(object.align),
+      )..layout(maxWidth: object.width);
+      object.height = layout.height.ceilToDouble() + 2;
+      layout.dispose();
       if (_inlineNew) page.objects.add(object);
     }, documentId: widget.documentId, pageId: widget.pageId);
   }
@@ -1073,15 +1106,13 @@ class InkPainter extends CustomPainter {
           o.collapsed ? 22 : o.height), const Radius.circular(5)), Paint()..color = const Color(0xffead9a9));
       }
       if (o.kind == 'text' || o.kind == 'memo' && !o.collapsed) {
-        final text=TextPainter(text:TextSpan(text:o.text,style:TextStyle(color:Color(o.color),fontSize:o.fontSize,height:o.lineHeight,
-          fontWeight: o.bold ? FontWeight.bold : FontWeight.normal,
-          fontStyle: o.italic ? FontStyle.italic : FontStyle.normal,
-          decoration: TextDecoration.combine([
-            if (o.underline) TextDecoration.underline, if (o.strike) TextDecoration.lineThrough,
-          ]),
-          fontFamily:o.fontFamily??(controller.settings['fontFamily'] as String?)??'sans-serif',fontFamilyFallback:const ['Malgun Gothic','Noto Sans CJK KR'])),
-          textDirection:TextDirection.ltr,textAlign:switch(o.align){'center'=>TextAlign.center,'right'=>TextAlign.right,_=>TextAlign.left});
-        text.layout(maxWidth:o.width);text.paint(canvas,Offset.zero);
+        final text = TextPainter(
+          text: documentTextSpan(o.text, o.textRuns,
+            documentTextStyle(o, fallbackFont: controller.settings['fontFamily'] as String?)),
+          textDirection: TextDirection.ltr, textAlign: documentTextAlign(o.align),
+        )..layout(maxWidth: o.width);
+        text.paint(canvas, Offset.zero);
+        text.dispose();
       }else if(o.kind=='shape'){drawShape(canvas,o);}
       canvas.restore();canvas.restore();
       if(selected.contains(o.id)&&!presenting){canvas.drawRect(o.rect.inflate(3),Paint()..color=photoYellow..style=PaintingStyle.stroke..strokeWidth=1.5/scale);}

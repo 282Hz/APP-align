@@ -9,6 +9,7 @@ import '../../models/workspace.dart';
 import '../../services/pdf_service.dart';
 import '../../services/workspace_controller.dart';
 import 'page_surface.dart';
+import 'document_opening.dart';
 
 class DocumentView extends StatefulWidget {
   final WorkspaceController controller;
@@ -18,6 +19,8 @@ class DocumentView extends StatefulWidget {
   final VoidCallback? onWriting;
   final bool readOnly;
   final double bottomOverlay;
+  final Rect? openingOrigin;
+  final VoidCallback? onOpeningComplete;
   const DocumentView({
     super.key,
     required this.controller,
@@ -27,7 +30,15 @@ class DocumentView extends StatefulWidget {
     this.onWriting,
     this.readOnly = false,
     this.bottomOverlay = 0,
+    this.openingOrigin,
+    this.onOpeningComplete,
   });
+  static double pageWidth(double viewportWidth, bool tablet) {
+    final margin = viewportWidth < 500 ? 36.0
+      : tablet ? math.max(56.0, viewportWidth * .10) : math.max(52.0, viewportWidth * .18);
+    return math.max(1, math.min(950, viewportWidth - margin));
+  }
+
   @override
   State<DocumentView> createState() => DocumentViewState();
 }
@@ -44,6 +55,7 @@ class DocumentViewState extends State<DocumentView> {
   double _pull = 0;
   bool _touch = false;
   int _referencePage = 0;
+  String? _openingPage;
   double _layoutWidth = 0;
   double? _zoomStart;
   _DoubleTouchZoom? _zoomRecognizer;
@@ -86,6 +98,9 @@ class DocumentViewState extends State<DocumentView> {
         savedTransform!.map((v) => (v as num).toDouble()).toList(),
       );
     _requested = c.pageIndex(widget.documentId);
+    if (widget.openingOrigin != null) {
+      _openingPage = c.data.documents[widget.documentId]?.pages.elementAtOrNull(_requested)?.id;
+    }
   }
 
   void _scroll() {
@@ -160,9 +175,7 @@ class DocumentViewState extends State<DocumentView> {
     return LayoutBuilder(
       builder: (context, box) {
         final tablet = MediaQuery.sizeOf(context).shortestSide >= 600;
-        final margin = box.maxWidth < 500 ? 36.0
-            : tablet ? math.max(56.0, box.maxWidth * .10) : math.max(52.0, box.maxWidth * .18);
-        renderWidth = math.max(1, math.min(950, box.maxWidth - margin));
+        renderWidth = DocumentView.pageWidth(box.maxWidth, tablet);
         if (_layoutWidth != renderWidth) {
           final oldWidth = _layoutWidth;
           _layoutWidth = renderWidth;
@@ -319,7 +332,10 @@ class DocumentViewState extends State<DocumentView> {
                                 width: renderWidth,
                                 child: AspectRatio(
                                   aspectRatio: p.displayWidth / p.displayHeight,
-                                  child: DecoratedBox(
+                                  child: DocumentOpening(
+                                    origin: p.id == _openingPage ? widget.openingOrigin : null,
+                                    onComplete: widget.onOpeningComplete,
+                                    child: DecoratedBox(
                                     decoration: BoxDecoration(
                                       color: Colors.white,
                                     ),
@@ -363,7 +379,8 @@ class DocumentViewState extends State<DocumentView> {
                                           pdf: widget.pdf,
                                           onWriting: widget.onWriting,
                                           readOnly: widget.readOnly,
-                                        ),
+                                          ),
+                                ),
                                       ),
                                     ),
                                   ),

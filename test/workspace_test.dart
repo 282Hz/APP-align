@@ -2,6 +2,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:align_notes/main.dart';
 import 'package:align_notes/features/document/document_view.dart';
+import 'package:align_notes/features/document/document_opening.dart';
+import 'package:align_notes/features/mindmap/mindmap_view.dart';
 import 'package:align_notes/features/workspace/reference_window.dart';
 import 'package:align_notes/models/workspace.dart';
 import 'package:align_notes/services/workspace_controller.dart';
@@ -329,7 +331,7 @@ void main() {
     addTearDown(tester.view.resetPhysicalSize);
     addTearDown(tester.view.resetDevicePixelRatio);
     await mount(tester, c, const Size(412, 915));
-    await tester.tap(find.text('폴더 만들기'));
+    await tester.tap(find.byTooltip('새 폴더'));
     await tester.pumpAndSettle();
     await captureReview(tester, 'folder-create');
     await tester.tap(find.byTooltip('이모지 선택'));
@@ -450,11 +452,58 @@ void main() {
     await tester.enterText(find.byType(TextField), '새 본문');
     await tester.tap(find.byTooltip('굵게'));
     await tester.pumpAndSettle();
-    await captureReview(tester, 'phone-inline-text');
+    await captureReview(tester, '00-phone-inline-text');
     expect(find.byType(TextField), findsOneWidget);
     FocusManager.instance.primaryFocus?.unfocus();
     await tester.pumpAndSettle();
     expect(c.page!.objects.where((object) => object.text == '새 본문').single.bold, isTrue);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('text formatting affects the selected Korean characters', (tester) async {
+    final c = fixture(documents: true);
+    addTearDown(c.dispose);
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    await mount(tester, c, const Size(390, 844));
+    await tester.tap(find.byTooltip('글자'));
+    await tester.pumpAndSettle();
+    final viewport = tester.getRect(find.byKey(const ValueKey('document-viewport')));
+    await tester.tapAt(Offset(viewport.center.dx, viewport.top + 220));
+    await tester.pumpAndSettle();
+    final field = find.byType(TextField);
+    await tester.enterText(field, '한글 글자');
+    tester.widget<TextField>(field).controller!.selection =
+        const TextSelection(baseOffset: 0, extentOffset: 2);
+    await tester.tap(find.byTooltip('굵게'));
+    await tester.pumpAndSettle();
+    FocusManager.instance.primaryFocus?.unfocus();
+    await tester.pumpAndSettle();
+    final object = c.page!.objects.singleWhere((object) => object.text == '한글 글자');
+    expect(object.bold, isFalse);
+    expect(object.textRuns.single.toJson(), {'start': 0, 'end': 2, 'style': {'textBold': true}});
+    expect(PageObject.fromJson(object.toJson()).textRuns.single.toJson(), object.textRuns.single.toJson());
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('the live document page opens from the map icon', (tester) async {
+    final c = fixture();
+    addTearDown(c.dispose);
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    await mount(tester, c, const Size(720, 1000));
+    final map = find.byType(MindmapView);
+    final file = find.descendant(of: map, matching: find.text('Lecture 01.pdf'));
+    await tester.tap(file);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 55));
+    final opening = find.byWidgetPredicate((widget) => widget is DocumentOpening && widget.origin != null);
+    expect(opening, findsOneWidget);
+    expect(map, findsOneWidget);
+    await captureReview(tester, '00-tablet-document-opening');
+    await tester.pumpAndSettle();
+    expect(opening, findsNothing);
+    expect(c.inDocuments, isTrue);
     expect(tester.takeException(), isNull);
   });
 

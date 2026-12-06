@@ -37,6 +37,8 @@ class _WorkspaceScreenState extends State<WorkspaceScreen> with WidgetsBindingOb
   bool toolChosen = false;
   WorkspaceLayout _layout = WorkspaceLayout(Size.zero);
   final mapView = GlobalKey<MindmapViewState>();
+  ({String document, Rect icon})? _opening;
+  int _openGeneration = 0;
   String folderCategory = 'add';
   bool pagesExpanded = false;
   bool _slideForward = true;
@@ -117,6 +119,8 @@ class _WorkspaceScreenState extends State<WorkspaceScreen> with WidgetsBindingOb
               final document = c.inDocuments;
               final fitVisible = document ? _documentCanFit : c.data.nodes.isNotEmpty;
               return Stack(children: [
+                if (document && _opening?.document == c.activeId)
+                  Positioned.fill(child: IgnorePointer(child: MindmapView(key: mapView, controller: c))),
                 Positioned.fill(
                   left: tools && c.inDocuments && side && left ? inset : 0,
                   right: tools && c.inDocuments && side && !left ? inset : 0,
@@ -127,7 +131,9 @@ class _WorkspaceScreenState extends State<WorkspaceScreen> with WidgetsBindingOb
                         })
                       : searching ? _searchResults()
                       : document ? _documents(bottomOverlay: tools && !side ? _layout.dockHeight + _layout.edge : 0)
-                      : MindmapView(key: mapView, controller: c),
+                      : MindmapView(key: mapView, controller: c,
+                          onOpenDocument: (id, icon) => _openFromMap(id, icon,
+                            box.maxWidth - (side ? inset : 0))),
                 ),
                 if (tools && name == null) ...[
                   Positioned(
@@ -262,6 +268,9 @@ class _WorkspaceScreenState extends State<WorkspaceScreen> with WidgetsBindingOb
   }
 
   void _openFolders({bool root = false}) {
+    _openGeneration++;
+    _opening = null;
+    c.commitInlineText?.call();
     setState(() { openPanel = null; pagesExpanded = false; newTabReturn = null; });
     if (root) {
       c.focusFolder(null);
@@ -392,6 +401,35 @@ class _WorkspaceScreenState extends State<WorkspaceScreen> with WidgetsBindingOb
     if (mounted && name != null) c.renameNode(node, name);
   }
 
+  Future<void> _openFromMap(String id, Rect icon, double viewportWidth) async {
+    final doc = c.data.documents[id];
+    if (doc == null || doc.pages.isEmpty) return;
+    final division = ++_openGeneration;
+    final folder = c.folderId;
+    final page = doc.pages[c.pageIndex(id)];
+    final reducedMotion = MediaQuery.disableAnimationsOf(context);
+    var animate = !reducedMotion;
+    if (animate && page.source != null && widget.pdf != null) {
+      final width = DocumentView.pageWidth(viewportWidth, _layout.tablet) *
+        (page.quarterTurns.isOdd ? page.width / page.height : 1) *
+        MediaQuery.devicePixelRatioOf(context);
+      try {
+        final bytes = await widget.pdf!.render(page, width: width);
+        if (!mounted || _openGeneration != division || c.inDocuments || c.folderId != folder) return;
+        if (bytes != null) {
+          await precacheImage(MemoryImage(bytes), context);
+        } else {
+          animate = false;
+        }
+      } catch (_) {
+        animate = false;
+      }
+    }
+    if (!mounted || _openGeneration != division || c.inDocuments || c.folderId != folder) return;
+    _opening = animate ? (document: id, icon: icon) : null;
+    c.openDocument(id);
+  }
+
   Widget _documents({required double bottomOverlay}){
     final split=c.session['split'] as String?;
     final storedPair=List<String>.from(c.session['splitPair']??[]);
@@ -400,6 +438,10 @@ class _WorkspaceScreenState extends State<WorkspaceScreen> with WidgetsBindingOb
     Widget pane(String id) => DocumentView(
       key: documentViews.putIfAbsent(id, GlobalKey<DocumentViewState>.new),
       controller: c, pdf: widget.pdf, documentId: id, bottomOverlay: bottomOverlay,
+      openingOrigin: _opening?.document == id ? _opening?.icon : null,
+      onOpeningComplete: () {
+        if (mounted && _opening?.document == id) setState(() => _opening = null);
+      },
     );
     return LayoutBuilder(builder:(context,box)=>DragTarget<String>(onWillAcceptWithDetails:(d)=>c.data.documents.containsKey(d.data),onAcceptWithDetails:(d){
       final local=(context.findRenderObject() as RenderBox?)?.globalToLocal(d.offset)??Offset.zero;
@@ -610,8 +652,21 @@ class _WorkspaceScreenState extends State<WorkspaceScreen> with WidgetsBindingOb
           ('textUnderline', '밑줄', Icons.format_underlined),
           ('textStrike', '취소선', Icons.format_strikethrough),
         ]) TextFieldTapRegion(child: _miniButton(label, icon, size,
-          unlocked ? () => c.setting(key, c.settings[key] != true) : null, selected: c.settings[key] == true)),
-        _miniButton('글자 설정', Icons.text_fields, size, unlocked ? () => _showPanel('text-style') : null),
+          unlocked ? () => c.toggleTextSetting(key) : null,
+          selected: (c.inlineText?.atSelection(key) ?? c.settings[key]) == true)),
+        for (final (name, label, icon) in const [
+          ('font', '글꼴', Icons.font_download_outlined), ('size', '크기', Icons.format_size),
+          ('color', '글자색', Icons.format_color_text), ('align', '정렬', Icons.format_align_left),
+          ('paragraph', '줄 간격', Icons.format_line_spacing),
+        ]) TextFieldTapRegion(child: _miniButton(
+          label, icon, size, unlocked ? () => _showPanel('text-style-$name') : null)),
+        for (final (mode, label, icon) in const [
+          ('bullet', '글머리', Icons.format_list_bulleted),
+          ('number', '번호', Icons.format_list_numbered),
+          ('indent', '들여쓰기', Icons.format_indent_increase),
+          ('check', '체크리스트', Icons.checklist),
+        ]) TextFieldTapRegion(child: _miniButton(label, icon, size,
+          unlocked && c.inlineText != null ? () => c.inlineText?.toggleLinePrefix(mode) : null)),
         _miniButton('글자 인식', Icons.document_scanner_outlined, size, _recognizePage),
       ],
       'ink' => [
@@ -847,14 +902,14 @@ class _WorkspaceScreenState extends State<WorkspaceScreen> with WidgetsBindingOb
           value: c.settings['includePartialSelection'] != false,
           onChanged: (value) => c.setting('includePartialSelection', value)));
     }
-    if (name == 'text-style') return _textStylePanel();
+    if (name.startsWith('text-style-')) return _textStylePanel(name.substring(11));
     if (name == 'grid') return _gridPanel();
     if (name == 'laser') return _laserPanel();
     if (name == 'export') return _exportPanel();
     return _toolPanel(name);
   }
 
-  Widget _textStylePanel() {
+  Widget _textStylePanel(String mode) {
     final family = c.settings['fontFamily'] as String? ?? '';
     final families = <String, String>{
       '': '시스템 기본',
@@ -865,25 +920,30 @@ class _WorkspaceScreenState extends State<WorkspaceScreen> with WidgetsBindingOb
         'sans-serif': '고딕', 'serif': '명조', 'monospace': '고정 폭',
       },
     };
-    return _details('글자 설정', Column(children: [
-      DropdownButtonFormField<String>(initialValue: family, isExpanded: true,
+    return TextFieldTapRegion(child: _details(switch (mode) {
+      'font' => '글꼴', 'size' => '글자 크기', 'color' => '글자색',
+      'align' => '정렬', _ => '줄 간격',
+    }, Column(children: [
+      if (mode == 'font') DropdownButtonFormField<String>(initialValue: family, isExpanded: true,
         decoration: const InputDecoration(labelText: '글꼴'),
         items: [for (final entry in families.entries)
           DropdownMenuItem(value: entry.key,
-            child: Text('${entry.value} · Aa 한글',
+            child: Text('${entry.value} · 안녕하세요, 282Hz입니다', maxLines: 1, overflow: TextOverflow.ellipsis,
               style: TextStyle(fontFamily: entry.key.isEmpty ? null : entry.key)))],
-        onChanged: (value) => c.setting('fontFamily', value?.isEmpty == true ? null : value)),
-      _slider('크기', number(c.settings['textSize'], 18), 8, 72,
-        (value) => c.setting('textSize', value), unit: 'pt'),
-      _swatches(_inkColors, c.settings['textColor'] as int? ?? c.color,
-        (value) => c.setting('textColor', value)),
-      _segments('정렬', c.settings['textAlign'] as String? ?? 'left',
+        onChanged: (value) => c.textSetting('fontFamily', value?.isEmpty == true ? null : value)),
+      if (mode == 'size') _slider('크기', number(c.settings['textSize'], 18), 8, 72,
+        (value) => c.textSetting('textSize', value), unit: 'pt'),
+      if (mode == 'color') _swatches(_inkColors, c.settings['textColor'] as int? ?? c.color,
+        (value) => c.textSetting('textColor', value)),
+      if (mode == 'color') _segments('배경', 0, const [(0, '없음'), (0x66f2d34f, '강조색')],
+        (value) => c.textSetting('textBackground', value)),
+      if (mode == 'align') _segments('정렬', c.settings['textAlign'] as String? ?? 'left',
         const [('left', '왼쪽'), ('center', '가운데'), ('right', '오른쪽')],
         (value) => c.setting('textAlign', value)),
-      _segments('줄 간격', number(c.settings['textLineHeight'], 1.35),
+      if (mode == 'paragraph') _segments('줄 간격', number(c.settings['textLineHeight'], 1.35),
         const [(1.15, '좁게'), (1.35, '보통'), (1.6, '넓게')],
         (value) => c.setting('textLineHeight', value)),
-    ]));
+    ])));
   }
 
   Widget _gridPanel() {
@@ -1025,7 +1085,7 @@ class _WorkspaceScreenState extends State<WorkspaceScreen> with WidgetsBindingOb
             _miniButton(label, icon, 52, () => c.setting('shape', value), selected: c.shape == value),
         ])),
         if (pen || highlight)
-          _InkSample(tool: c.tool, color: Color(c.color), width: c.width, pressure: pressure,
+          _InkSample(controller: c, tool: c.tool, color: Color(c.color), width: c.width, pressure: pressure,
             opacity: number(c.settings['highlightOpacity'], .4)),
         if (shape) SizedBox(height: 90, child: CustomPaint(painter: _ShapeSample(
           PageObject(kind: 'shape', shape: c.shape, width: c.shape == 'rectangle' ? 72 : 42, height: 42,
@@ -1798,8 +1858,9 @@ class _HorizontalToolStripState extends State<_HorizontalToolStrip> {
 }
 
 class _InkSample extends StatefulWidget {
-  const _InkSample({required this.tool, required this.color, required this.width,
-    required this.pressure, required this.opacity});
+  const _InkSample({required this.controller, required this.tool, required this.color,
+    required this.width, required this.pressure, required this.opacity});
+  final WorkspaceController controller;
   final InkTool tool;
   final Color color;
   final double width, opacity;
@@ -1810,73 +1871,126 @@ class _InkSample extends StatefulWidget {
 }
 
 class _InkSampleState extends State<_InkSample> {
-  final points = <InkPoint>[];
+  final strokes = <List<InkPoint>>[];
   int? pointer;
+  Size extent = Size.zero;
+
+  bool get _highlighter => widget.tool == InkTool.highlighter;
+  String get _key => _highlighter ? 'highlighterTrialStrokes' : 'penTrialStrokes';
+
+  @override
+  void initState() {
+    super.initState();
+    final saved = widget.controller.settings[_key];
+    if (saved is List) {
+      for (final raw in saved.whereType<List>()) {
+        final stroke = <InkPoint>[];
+        for (final point in raw.whereType<List>()) {
+          if (point.length == 5 && point.every((v) => v is num)) {
+            stroke.add(InkPoint(
+              (point[0] as num).toDouble(), (point[1] as num).toDouble(),
+              (point[2] as num).toDouble(), (point[3] as num).toInt(), (point[4] as num).toDouble()));
+          }
+        }
+        if (stroke.isNotEmpty) strokes.add(stroke);
+      }
+    }
+  }
 
   void _point(PointerEvent event) {
+    if (extent.isEmpty || strokes.isEmpty || strokes.last.length >= 800) return;
     final pressure = event.pressureMax > event.pressureMin
         ? ((event.pressure - event.pressureMin) / (event.pressureMax - event.pressureMin)).clamp(.05, 1.0)
         : .5;
-    points.add(InkPoint(event.localPosition.dx, event.localPosition.dy, pressure,
-      event.timeStamp.inMilliseconds, event.tilt));
+    strokes.last.add(InkPoint(
+      (event.localPosition.dx / extent.width).clamp(0.0, 1.0),
+      (event.localPosition.dy / extent.height).clamp(0.0, 1.0),
+      pressure, event.timeStamp.inMilliseconds, event.tilt));
   }
 
+  void _save() => widget.controller.setting(_key, [
+    for (final stroke in strokes)
+      [for (final p in stroke) [p.x, p.y, p.p, p.t, p.tilt]],
+  ]);
+
   @override
-  Widget build(BuildContext context) => SizedBox(height: 62, child: Listener(
-    behavior: HitTestBehavior.opaque,
-    onPointerDown: (event) => setState(() { pointer = event.pointer; points.clear(); _point(event); }),
-    onPointerMove: (event) { if (pointer == event.pointer) setState(() => _point(event)); },
-    onPointerUp: (event) { if (pointer == event.pointer) pointer = null; },
-    onPointerCancel: (event) { if (pointer == event.pointer) pointer = null; },
-    child: CustomPaint(painter: _StrokePreview(
-      InkStroke(tool: widget.tool, color: widget.color.toARGB32(), width: widget.width,
-        pressure: widget.pressure, opacity: widget.opacity, points: List.of(points)),
-    )),
-  ));
+  Widget build(BuildContext context) => SizedBox(height: 62,
+    child: LayoutBuilder(builder: (context, box) {
+      extent = box.biggest;
+      return Stack(children: [
+        Positioned.fill(child: Listener(
+          behavior: HitTestBehavior.opaque,
+          onPointerDown: (event) {
+            if (pointer != null) return;
+            setState(() {
+              pointer = event.pointer;
+              if (strokes.length >= 24) strokes.removeAt(0);
+              strokes.add([]);
+              _point(event);
+            });
+          },
+          onPointerMove: (event) { if (pointer == event.pointer) setState(() => _point(event)); },
+          onPointerUp: (event) {
+            if (pointer != event.pointer) return;
+            pointer = null;
+            _save();
+          },
+          onPointerCancel: (event) {
+            if (pointer != event.pointer) return;
+            setState(() { pointer = null; strokes.removeLast(); });
+          },
+          child: CustomPaint(painter: _StrokePreview([
+            for (final stroke in strokes)
+              InkStroke(tool: widget.tool, color: widget.color.toARGB32(), width: widget.width,
+                pressure: widget.pressure, opacity: widget.opacity,
+                points: [
+                  for (final p in stroke)
+                    InkPoint(p.x * extent.width, p.y * extent.height, p.p, p.t, p.tilt),
+                ]),
+          ], _highlighter ? widget.color.withValues(alpha: widget.opacity) : null)),
+        )),
+        if (strokes.isEmpty && !_highlighter)
+          Center(child: IgnorePointer(child: Text('시험 필기',
+            style: Theme.of(context).textTheme.bodySmall?.copyWith(color: graphite)))),
+        if (strokes.isNotEmpty)
+          Positioned(right: 0, top: 0, child: IconButton(tooltip: '시험 필기 지우기',
+            icon: const Icon(Icons.close, color: graphite, size: 17),
+            onPressed: () {
+              if (pointer != null) return;
+              setState(strokes.clear);
+              _save();
+            })),
+      ]);
+    }));
 }
 
 class _StrokePreview extends CustomPainter {
-  final InkStroke stroke;
-  const _StrokePreview(this.stroke);
+  final List<InkStroke> strokes;
+  final Color? highlight;
+  const _StrokePreview(this.strokes, this.highlight);
 
   @override
   void paint(Canvas canvas, Size size) {
-    final paper = Offset.zero & size;
-    canvas.clipRRect(RRect.fromRectAndRadius(paper, const Radius.circular(6)));
-    canvas.drawRRect(RRect.fromRectAndRadius(paper, const Radius.circular(6)),
-      Paint()..color = const Color(0xfff7f7f8));
-    final y = size.height * .64;
-    final left = size.width * .13;
-    final width = size.width * .74;
-    if (stroke.points.isEmpty) {
-      final highlighter = stroke.tool == InkTool.highlighter;
+    final paper = RRect.fromRectAndRadius(Offset.zero & size, const Radius.circular(6));
+    canvas.clipRRect(paper);
+    canvas.drawRRect(paper, Paint()..color = const Color(0xfff7f7f8));
+    final tint = highlight;
+    if (tint != null) {
       final text = TextPainter(
-        text: TextSpan(text: '안녕하세요, 282Hz입니다', style: TextStyle(
-          fontFamily: 'sans-serif',
-          fontSize: highlighter ? 17 : 21,
-          color: highlighter || Color(stroke.color).computeLuminance() > .8 ? graphite : Color(stroke.color),
-          fontStyle: FontStyle.normal,
-          fontFamilyFallback: const ['Malgun Gothic', 'Noto Sans CJK KR'])),
+        text: const TextSpan(text: '안녕하세요, 282Hz입니다',
+          style: TextStyle(fontSize: 17, color: graphite,
+            fontFamilyFallback: ['Malgun Gothic', 'Noto Sans CJK KR'])),
         textDirection: TextDirection.ltr, maxLines: 1,
       )..layout(maxWidth: size.width);
       final origin = Offset((size.width - text.width) / 2, (size.height - text.height) / 2);
-      if (highlighter) {
-        canvas.drawRect(Rect.fromCenter(center: Offset(size.width / 2, size.height / 2),
-          width: text.width + 8, height: math.max(text.height * .65, stroke.width)),
-          Paint()..color = Color(stroke.color).withValues(alpha: stroke.opacity));
-      } else {
-        stroke.points = [
-          for (var i = 0; i <= 28; i++)
-            InkPoint(left + width * i / 28, y + 11 + math.sin(i * .55) * 2,
-              .25 + .65 * math.sin(i * math.pi / 28), i * 9, .14 + i * .018),
-        ];
-        InkPainter.drawStroke(canvas, stroke);
-        stroke.points = [];
+      if (strokes.isEmpty) {
+        canvas.drawRect(origin & text.size, Paint()..color = tint);
       }
+      for (final stroke in strokes) { InkPainter.drawStroke(canvas, stroke); }
       text.paint(canvas, origin);
       text.dispose();
     } else {
-      InkPainter.drawStroke(canvas, stroke);
+      for (final stroke in strokes) { InkPainter.drawStroke(canvas, stroke); }
     }
   }
 

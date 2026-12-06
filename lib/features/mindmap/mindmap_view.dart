@@ -100,7 +100,8 @@ Future<WorkspaceNode?> folderEditor(BuildContext context, WorkspaceController c,
 
 class MindmapView extends StatefulWidget {
   final WorkspaceController controller;
-  const MindmapView({super.key,required this.controller});
+  final void Function(String id, Rect origin)? onOpenDocument;
+  const MindmapView({super.key,required this.controller, this.onOpenDocument});
   @override State<MindmapView> createState()=>MindmapViewState();
 }
 class MindmapViewState extends State<MindmapView> with SingleTickerProviderStateMixin {
@@ -191,7 +192,15 @@ class MindmapViewState extends State<MindmapView> with SingleTickerProviderState
               child: _MapNode(node: node, size: sizes[node.id]!, selected: node.id == selected,
                 format: c.data.documents[node.documentId]?.metadata['originalFormat'] as String? ??
                   (node.name.contains('.') ? node.name.split('.').last.toUpperCase() : 'NOTE'),
-                onTap: () { if (node.isFolder) { focus(node.id); } else { c.openDocument(node.documentId!); } },
+                onTap: (origin) {
+                  if (node.isFolder) {
+                    focus(node.id);
+                  } else if (widget.onOpenDocument != null && !origin.isEmpty) {
+                    widget.onOpenDocument!(node.documentId!, origin);
+                  } else {
+                    c.openDocument(node.documentId!);
+                  }
+                },
                 onSecondaryTap: (position) => _nodeMenu(node, position, extended: true),
                 onStart: c.checkpointMap, onMove: (delta) => c.moveNode(node.id, delta),
                 onEnd: (position, moved) async {
@@ -204,9 +213,8 @@ class MindmapViewState extends State<MindmapView> with SingleTickerProviderState
         Icon(Icons.gps_fixed, size: 90, color: Theme.of(context).colorScheme.outline),
         const SizedBox(height: 8),
         Text('ALIGN NOTES', style: Theme.of(context).textTheme.titleLarge),
-        const SizedBox(height: 18),
-        FilledButton.icon(onPressed: () => folderEditor(context, c), icon: const Icon(Icons.add),
-          label: const Text('폴더 만들기')),
+        const SizedBox(height: 12),
+        Text('새로운 작업을 시작하세요.', style: Theme.of(context).textTheme.bodyMedium),
       ])),
     ]);
   });
@@ -301,7 +309,8 @@ class _MapNode extends StatefulWidget {
   final bool selected;
   final String format;
   final double size;
-  final VoidCallback onTap, onStart;
+  final ValueChanged<Rect> onTap;
+  final VoidCallback onStart;
   final ValueChanged<Offset> onSecondaryTap;
   final ValueChanged<Offset> onMove;
   final void Function(Offset, bool) onEnd;
@@ -315,12 +324,19 @@ class _MapNode extends StatefulWidget {
 
 class _MapNodeState extends State<_MapNode> {
   Offset? last;
+  final _icon = GlobalKey();
 
   @override
   Widget build(BuildContext context) {
     final node = widget.node;
     return Semantics(label: node.name, button: true, child: GestureDetector(
-      onTap: widget.onTap,
+      onTap: () {
+        final box = _icon.currentContext?.findRenderObject();
+        final rect = box is RenderBox && box.hasSize
+          ? Rect.fromPoints(box.localToGlobal(Offset.zero), box.localToGlobal(box.size.bottomRight(Offset.zero)))
+          : Rect.zero;
+        widget.onTap(rect);
+      },
       onSecondaryTapUp: (event) => widget.onSecondaryTap(event.globalPosition),
       onLongPressMoveUpdate: (event) {
         final changed = event.localOffsetFromOrigin - (last ?? Offset.zero);
@@ -332,7 +348,7 @@ class _MapNodeState extends State<_MapNode> {
       onLongPressStart: (_) => last = null,
       onLongPressEnd: (event) => widget.onEnd(event.globalPosition, last != null),
       child: SizedBox(width: widget.size, child: Column(children: [
-        SizedBox.square(dimension: widget.size, child: CustomPaint(
+        SizedBox.square(key: _icon, dimension: widget.size, child: CustomPaint(
           painter: NodePainter(node.isFolder ? '' : widget.format, emoji: node.emoji,
             selected: widget.selected, folderColor: node.folderColorArgb, dark: Theme.of(context).brightness == Brightness.dark))),
         Text(node.name, textAlign: TextAlign.center, maxLines: 2, overflow: TextOverflow.ellipsis,
