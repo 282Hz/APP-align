@@ -20,23 +20,24 @@ const baseColors = <int>[
   0xffb09180,
   0xffffffff,
 ];
-const alignGold = Color(0xffc4a76b);
+const alignGold = Color(0xffb99a58);
 const motion = Duration(milliseconds: 220);
 ThemeData alignTheme(bool dark) {
   final scheme = ColorScheme.fromSeed(
     seedColor: alignGold,
     brightness: dark ? Brightness.dark : Brightness.light,
     primary: dark ? alignGold : const Color(0xff785e33),
-    onPrimary: dark ? const Color(0xff242424) : Colors.white,
-    surface: dark ? const Color(0xff303030) : const Color(0xfffcfaf5),
-    onSurface: dark ? const Color(0xffe5e5e5) : const Color(0xff292721),
+    onPrimary: dark ? const Color(0xff191b1f) : Colors.white,
+    surface: dark ? const Color(0xff23262a) : const Color(0xfffdfdfd),
+    outlineVariant: dark ? const Color(0xff373b42) : const Color(0xffe0e2e6),
+    onSurface: dark ? const Color(0xffe6e8eb) : const Color(0xff282c33),
   );
   return ThemeData(
     useMaterial3: true,
     colorScheme: scheme,
     scaffoldBackgroundColor: dark
-        ? const Color(0xff242424)
-        : const Color(0xfff1eee6),
+        ? const Color(0xff191b1f)
+        : const Color(0xffeeeff1),
     fontFamilyFallback: const [
       'Malgun Gothic',
       'Noto Sans CJK KR',
@@ -63,17 +64,24 @@ ThemeData alignTheme(bool dark) {
     ),
     inputDecorationTheme: InputDecorationTheme(
       filled: true,
-      fillColor: dark ? const Color(0xff383838) : const Color(0xffefede5),
+      fillColor: dark ? const Color(0xff2c3035) : const Color(0xfff7f7f8),
       border: OutlineInputBorder(
         borderRadius: BorderRadius.circular(12),
         borderSide: BorderSide.none,
       ),
     ),
+    sliderTheme: SliderThemeData(
+      activeTrackColor: alignGold,
+      thumbColor: alignGold,
+      inactiveTrackColor: scheme.outlineVariant,
+      trackHeight: 2,
+      thumbShape: const RoundSliderThumbShape(enabledThumbRadius: 6),
+    ),
     bottomSheetTheme: BottomSheetThemeData(
       backgroundColor: scheme.surface,
       showDragHandle: true,
       shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
       ),
     ),
   );

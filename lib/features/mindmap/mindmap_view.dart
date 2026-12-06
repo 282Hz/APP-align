@@ -5,88 +5,126 @@ import '../../models/workspace.dart';
 import '../../services/workspace_controller.dart';
 import '../../widgets/panels.dart';
 
+const _folderEmojis = <(String, String)>[
+  ('💡', '전구 아이디어'), ('📚', '책 공부'), ('📖', '책 독서'), ('📁', '폴더'),
+  ('📂', '열린 폴더'), ('📝', '메모 노트'), ('✏️', '연필'), ('🖊️', '펜'),
+  ('📌', '핀'), ('📎', '클립'), ('📐', '삼각자'), ('📏', '자'),
+  ('🔬', '현미경 연구'), ('🧪', '시험관 화학 실험'), ('🧬', 'DNA 생물'),
+  ('⚙️', '기어 설정'), ('📄', '문서'), ('📱', '스마트폰'), ('🔋', '배터리 전지'),
+  ('📊', '차트'), ('📈', '그래프'), ('🧲', '자석'), ('🔧', '공구'),
+  ('🧰', '공구 상자'), ('🔑', '열쇠'), ('🔍', '돋보기'), ('🌏', '지구'),
+  ('🎒', '가방'), ('💻', '컴퓨터'), ('📷', '카메라'), ('💎', '보석'),
+  ('🔗', '링크'), ('🏠', '집'), ('🗑️', '휴지통'), ('🧭', '나침반'),
+  ('🎯', '과녁 목표'), ('🧮', '계산'), ('✂️', '가위'), ('💿', '디스크'),
+  ('🗃️', '보관함'), ('🖼️', '그림'), ('📋', '클립보드'),
+  ('😀', '웃음'), ('🍎', '사과'), ('🐻', '곰'), ('🚗', '자동차'),
+  ('⚽', '축구'), ('⭐', '별'), ('❤️', '하트'), ('🏳️', '깃발'),
+  ('🌿', '잎 식물'), ('🎨', '미술'), ('🎵', '음악'), ('🔖', '책갈피'),
+];
+
+Future<String?> _pickEmoji(BuildContext context, WorkspaceController c) async {
+  var query = '';
+  final recent = List<String>.from(c.settings['recentFolderEmojis'] as List? ?? const []);
+  return panel<String>(context, '이모지 선택', (sheetContext) => StatefulBuilder(
+    builder: (context, update) {
+      final filter = query.trim().toLowerCase();
+      final visible = _folderEmojis.where((item) =>
+        item.$1.contains(filter) || item.$2.toLowerCase().contains(filter));
+      Widget emoji(String value, String name) => IconButton(
+        tooltip: name,
+        onPressed: () => Navigator.pop(sheetContext, value),
+        icon: Text(value, style: const TextStyle(fontSize: 21)),
+        constraints: const BoxConstraints.tightFor(width: 39, height: 38),
+        padding: EdgeInsets.zero,
+      );
+      return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        TextField(
+          decoration: const InputDecoration(hintText: '이모지 검색', prefixIcon: Icon(Icons.search, size: 18)),
+          onChanged: (value) => update(() => query = value),
+        ),
+        if (filter.isEmpty) ...[
+          const SizedBox(height: 6),
+          SingleChildScrollView(scrollDirection: Axis.horizontal, child: Row(children: [
+            for (final value in {...recent, ..._folderEmojis.skip(42).take(8).map((item) => item.$1)})
+              emoji(value, '이모지 $value'),
+          ])),
+          const Divider(height: 10),
+          const Text('사용', style: TextStyle(fontSize: 12)),
+        ],
+        Wrap(children: [for (final item in visible) emoji(item.$1, item.$2)]),
+        Align(alignment: Alignment.centerRight, child: FilledButton.tonal(
+          onPressed: () => Navigator.pop(sheetContext, ''), child: const Text('이모지 없음'),
+        )),
+      ]);
+    },
+  ));
+}
+
 Future<WorkspaceNode?> folderEditor(BuildContext context, WorkspaceController c, {
-  WorkspaceNode? existing, String? suggested, Offset? anchor,
+  WorkspaceNode? existing, String? suggested,
 }) async {
   final name = TextEditingController(text: existing?.name ?? suggested ?? '');
   final tags = TextEditingController(text: existing?.tags.join(' ') ?? '');
-  var emoji = existing?.emoji ?? '';
-  var naming = false;
-  final recent = c.data.nodes.expand((node) => node.tags).toSet();
-  Widget content(BuildContext context) => StatefulBuilder(builder: (context, update) => Column(
-    mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch,
-    children: [
-      Center(child: SizedBox.square(dimension: 76, child: CustomPaint(
-        painter: NodePainter('' , emoji: emoji),
-      ))),
-      if (!naming) ...[
-        Wrap(alignment: WrapAlignment.center, spacing: 4, children: [
-          for (final item in ['', '📁', '📚', '📝', '🧪', '🎨', '💡', '⭐', '🔖', '🌿', '🎵'])
-            ChoiceChip(label: Text(item.isEmpty ? '없음' : item), selected: emoji == item,
-              onSelected: (_) => update(() => emoji = item)),
-        ]),
-        Align(alignment: Alignment.centerRight, child: FilledButton(
-          onPressed: () => update(() => naming = true), child: const Text('다음'))),
-      ] else ...[
-        TextField(controller: name, autofocus: true, decoration: const InputDecoration(labelText: '폴더 이름')),
+  var selectedEmoji = existing?.emoji ?? '';
+  final result = await panel<WorkspaceNode>(context, existing == null ? '새 폴더' : '폴더 수정',
+    (sheetContext) => StatefulBuilder(builder: (context, update) {
+      void save() {
+        final title = name.text.trim().isEmpty ? '새 폴더' : name.text.trim();
+        final parsed = tags.text.split(RegExp(r'[\s,#]+')).where((value) => value.isNotEmpty).toSet().toList();
+        c.checkpointMap();
+        final node = existing ?? c.addFolder(title, emoji: selectedEmoji, tags: parsed);
+        if (existing != null) {
+          node.emoji = selectedEmoji;
+          node.tags = parsed;
+          c.renameNode(node, title);
+        }
+        if (selectedEmoji.isNotEmpty) {
+          final recent = List<String>.from(c.settings['recentFolderEmojis'] as List? ?? const [])
+            ..remove(selectedEmoji);
+          c.setting('recentFolderEmojis', [selectedEmoji, ...recent].take(8).toList());
+        }
+        Navigator.pop(sheetContext, node);
+      }
+
+      return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        Center(child: InkWell(
+          borderRadius: BorderRadius.circular(12),
+          onTap: () async {
+            final value = await _pickEmoji(context, c);
+            if (context.mounted && value != null) update(() => selectedEmoji = value);
+          },
+          child: Tooltip(message: '이모지 선택', child: SizedBox(width: 94, height: 82,
+            child: Stack(children: [
+              Positioned.fill(child: CustomPaint(painter: NodePainter('', emoji: selectedEmoji))),
+              const Positioned(right: 1, bottom: 7, child: CircleAvatar(
+                radius: 11, backgroundColor: Colors.white, foregroundColor: graphite,
+                child: Icon(Icons.edit_outlined, size: 14),
+              )),
+            ]),
+          )),
+        )),
         const SizedBox(height: 8),
-        TextField(controller: tags, decoration: const InputDecoration(labelText: '#태그'), onChanged: (_) => update(() {})),
-        Wrap(spacing: 4, children: [
-          for (final tag in recent.where((tag) => !tags.text.split(' ').contains(tag)).take(8))
-            ActionChip(label: Text('#$tag'), onPressed: () => update(() => tags.text = '${tags.text} $tag'.trim())),
-        ]),
+        TextField(controller: name, decoration: const InputDecoration(labelText: '폴더 이름', hintText: '새 폴더'),
+          onSubmitted: (_) => save()),
+        if (existing?.tags.isNotEmpty == true)
+          TextField(controller: tags, decoration: const InputDecoration(labelText: '#태그')),
+        const SizedBox(height: 10),
         Row(mainAxisAlignment: MainAxisAlignment.end, children: [
-          TextButton(onPressed: () => update(() => naming = false), child: const Text('이전')),
-          FilledButton(onPressed: () {
-            if (name.text.trim().isEmpty) return;
-            final parsed = tags.text.split(RegExp(r'[\s,#]+')).where((value) => value.isNotEmpty).toSet().toList();
-            c.checkpointMap();
-            final node = existing ?? c.addFolder(name.text.trim(), emoji: emoji, tags: parsed);
-            if (existing != null) {
-              node.emoji = emoji;
-              node.tags = parsed;
-              c.renameNode(node, name.text.trim());
-            }
-            Navigator.pop(context, node);
-          }, child: const Text('완료')),
+          FilledButton.tonal(onPressed: () => Navigator.pop(sheetContext), child: const Text('취소')),
+          const SizedBox(width: 7),
+          FilledButton(onPressed: save, child: Text(existing == null ? '만들기' : '저장')),
         ]),
-      ],
-    ],
-  ));
-  final result = anchor == null
-      ? await panel<WorkspaceNode>(context, '폴더 만들기', content)
-      : await showGeneralDialog<WorkspaceNode>(
-          context: context, barrierDismissible: true,
-          barrierLabel: MaterialLocalizations.of(context).modalBarrierDismissLabel,
-          barrierColor: Colors.black12, transitionDuration: motion,
-          pageBuilder: (context, _, _) => SafeArea(child: Center(child: ConstrainedBox(
-            constraints: const BoxConstraints(maxWidth: 340),
-            child: Card(margin: const EdgeInsets.all(12), color: Theme.of(context).colorScheme.surface,
-              child: SingleChildScrollView(padding: EdgeInsets.fromLTRB(
-                10, 6, 10, 10 + MediaQuery.viewInsetsOf(context).bottom,
-              ), child: Column(children: [
-                Align(alignment: Alignment.centerRight, child: IconButton(
-                  tooltip: '닫기', onPressed: () => Navigator.pop(context), icon: const Icon(Icons.close))),
-                content(context),
-              ]))),
-          ))),
-          transitionBuilder: (context, animation, _, child) {
-            final size = MediaQuery.sizeOf(context);
-            final alignment = Alignment(
-              (anchor.dx / size.width * 2 - 1).clamp(-1.0, 1.0),
-              (anchor.dy / size.height * 2 - 1).clamp(-1.0, 1.0),
-            );
-            return ScaleTransition(alignment: alignment,
-              scale: Tween(begin: .25, end: 1.0).animate(CurvedAnimation(parent: animation, curve: Curves.easeOutCubic)),
-              child: FadeTransition(opacity: animation, child: child));
-          });
+      ]);
+    }),
+  );
   Future<void>.delayed(const Duration(milliseconds: 400), () { name.dispose(); tags.dispose(); });
   return result;
 }
 
 class MindmapView extends StatefulWidget {
   final WorkspaceController controller;
-  const MindmapView({super.key,required this.controller});
+  final bool sideTools;
+  const MindmapView({super.key,required this.controller,this.sideTools = false});
   @override State<MindmapView> createState()=>_MindmapViewState();
 }
 class _MindmapViewState extends State<MindmapView> with SingleTickerProviderStateMixin {
@@ -177,6 +215,7 @@ class _MindmapViewState extends State<MindmapView> with SingleTickerProviderStat
                 format: c.data.documents[node.documentId]?.metadata['originalFormat'] as String? ??
                   (node.name.contains('.') ? node.name.split('.').last.toUpperCase() : 'NOTE'),
                 onTap: () { if (node.isFolder) { focus(node.id); } else { c.openDocument(node.documentId!); } },
+                onSecondaryTap: (position) => _nodeMenu(node, position, extended: true),
                 onStart: c.checkpointMap, onMove: (delta) => c.moveNode(node.id, delta),
                 onEnd: (position, moved) async {
                   if (moved) await _drop(node, sizes);
@@ -187,7 +226,9 @@ class _MindmapViewState extends State<MindmapView> with SingleTickerProviderStat
       if(c.data.nodes.isEmpty)Center(child:Column(mainAxisSize:MainAxisSize.min,children:[
         FilledButton.icon(onPressed:()=>folderEditor(context,c),icon:const Icon(Icons.add),label:const Text('폴더 만들기')),
         const SizedBox(height:8),Text('by 282Hz',style:TextStyle(fontSize:10,color:Theme.of(context).colorScheme.onSurfaceVariant))])),
-      Positioned(left:c.leftHand?16:null,right:c.leftHand?null:16,bottom:8,child:ToolButton(label:'전체 보기',icon:Icons.center_focus_weak,onTap:(){
+      Positioned(left:c.leftHand?(widget.sideTools?132:12):null,
+        right:c.leftHand?null:(widget.sideTools?132:12),bottom:widget.sideTools?60:84,
+        child:ToolButton(label:'전체 보기',size:44,icon:Icons.center_focus_weak,onTap:(){
         c.state('freeExplore',true);if(c.data.nodes.isEmpty)return;
         final minX=c.data.nodes.map((n)=>n.x-n.size).reduce(math.min),maxX=c.data.nodes.map((n)=>n.x+n.size).reduce(math.max);
         final minY=c.data.nodes.map((n)=>n.y-n.size).reduce(math.min),maxY=c.data.nodes.map((n)=>n.y+n.size).reduce(math.max);
@@ -215,18 +256,23 @@ class _MindmapViewState extends State<MindmapView> with SingleTickerProviderStat
     }
   }
 
-  Future<void> _nodeMenu(WorkspaceNode node, Offset position) async {
+  Future<void> _nodeMenu(WorkspaceNode node, Offset position, {bool extended = false}) async {
     final choice = await contextMenu<String>(context, position, [
-      const PopupMenuItem(value: 'edit', child: Text('수정')),
-      if (node.isFolder) const PopupMenuItem(value: 'layout', child: Text('자동 배치')),
-      const PopupMenuItem(value: 'copy', child: Text('복제')),
-      const PopupMenuItem(value: 'delete', child: Text('삭제')),
+      const PopupMenuItem(value: 'edit', child: Row(children: [
+        Icon(Icons.edit_outlined, size: 17), SizedBox(width: 9), Text('수정'),
+      ])),
+      if (extended && node.isFolder) const PopupMenuItem(value: 'layout', child: Text('자동 배치')),
+      if (extended) const PopupMenuItem(value: 'copy', child: Text('복제')),
+      const PopupMenuItem(value: 'delete', child: Row(children: [
+        Icon(Icons.delete_outline, size: 17, color: Color(0xffbc625c)),
+        SizedBox(width: 9), Text('삭제', style: TextStyle(color: Color(0xffbc625c))),
+      ])),
     ]);
     if (!mounted || choice == null || c.node(node.id) != node) return;
     switch (choice) {
       case 'edit':
         if (node.isFolder) {
-          await folderEditor(context, c, existing: node, anchor: position);
+          await folderEditor(context, c, existing: node);
         } else {
           final name = await askText(context, '이름 변경', value: node.name);
           if (mounted && name != null) { c.checkpointMap(); c.renameNode(node, name); }
@@ -266,11 +312,12 @@ class _MapNode extends StatefulWidget {
   final String format;
   final double size;
   final VoidCallback onTap, onStart;
+  final ValueChanged<Offset> onSecondaryTap;
   final ValueChanged<Offset> onMove;
   final void Function(Offset, bool) onEnd;
 
   const _MapNode({required this.node, required this.selected, required this.format, required this.size,
-    required this.onTap, required this.onStart, required this.onMove, required this.onEnd});
+    required this.onTap, required this.onSecondaryTap, required this.onStart, required this.onMove, required this.onEnd});
 
   @override
   State<_MapNode> createState() => _MapNodeState();
@@ -284,6 +331,7 @@ class _MapNodeState extends State<_MapNode> {
     final node = widget.node;
     return Semantics(label: node.name, button: true, child: GestureDetector(
       onTap: widget.onTap,
+      onSecondaryTapUp: (event) => widget.onSecondaryTap(event.globalPosition),
       onLongPressMoveUpdate: (event) {
         final changed = event.localOffsetFromOrigin - (last ?? Offset.zero);
         if (changed.distanceSquared < 1) return;
@@ -295,7 +343,8 @@ class _MapNodeState extends State<_MapNode> {
       onLongPressEnd: (event) => widget.onEnd(event.globalPosition, last != null),
       child: SizedBox(width: widget.size, child: Column(children: [
         SizedBox.square(dimension: widget.size, child: CustomPaint(
-          painter: NodePainter(node.isFolder ? '' : widget.format, emoji: node.emoji, selected: widget.selected))),
+          painter: NodePainter(node.isFolder ? '' : widget.format, emoji: node.emoji,
+            selected: widget.selected, dark: Theme.of(context).brightness == Brightness.dark))),
         Text(node.name, textAlign: TextAlign.center, maxLines: 2, overflow: TextOverflow.ellipsis,
           style: const TextStyle(fontSize: 11, height: 1.2)),
       ])),
@@ -305,8 +354,8 @@ class _MapNodeState extends State<_MapNode> {
 
 class NodePainter extends CustomPainter {
   final String format, emoji;
-  final bool selected;
-  NodePainter(this.format, {this.emoji = '', this.selected = false});
+  final bool selected, dark;
+  NodePainter(this.format, {this.emoji = '', this.selected = false, this.dark = false});
 
   static Path outline(Size size, {required bool file}) {
     final w = size.width, h = size.height;
@@ -326,9 +375,13 @@ class NodePainter extends CustomPainter {
   void paint(Canvas canvas, Size size) {
     final file = format.isNotEmpty;
     final border = outline(size, file: file);
-    canvas.drawPath(border, Paint()..color = file ? const Color(0xfffcfaf5) : alignGold);
+    canvas.drawPath(border, Paint()..color = file
+      ? (dark ? const Color(0xff23262a) : Colors.white) : const Color(0xffb39960));
     if (file) {
-      final ink = Paint()..color = graphite.withValues(alpha: .24)..strokeWidth = 1.2;
+      final ink = Paint()..color = (dark ? Colors.white : graphite).withValues(alpha: .24)..strokeWidth = 1;
+      canvas.drawPath(Path()..moveTo(size.width * .64, size.height * .10)
+        ..lineTo(size.width * .64, size.height * .28)..lineTo(size.width * .81, size.height * .28),
+        ink..style = PaintingStyle.stroke);
       for (final fraction in [.38, .49, .60, .71, .82]) {
         final y = size.height * fraction;
         canvas.drawLine(Offset(size.width * .26, y), Offset(size.width * .74, y), ink);
@@ -338,7 +391,7 @@ class NodePainter extends CustomPainter {
     if (label.isNotEmpty) {
       final painter = TextPainter(
         text: TextSpan(text: label,
-          style: TextStyle(color: graphite, fontSize: size.width * (file ? .20 : .29), fontWeight: FontWeight.w700)),
+          style: TextStyle(color: file && dark ? Colors.white70 : graphite, fontSize: size.width * (file ? .20 : .42), fontWeight: FontWeight.w700)),
         textDirection: TextDirection.ltr, maxLines: 1, ellipsis: '…',
       )..layout(maxWidth: size.width * .65);
       painter.paint(canvas, Offset((size.width - painter.width) / 2, size.height * (file ? .54 : .60) - painter.height / 2));
@@ -352,7 +405,7 @@ class NodePainter extends CustomPainter {
 
   @override
   bool shouldRepaint(covariant NodePainter old) =>
-      old.format != format || old.emoji != emoji || old.selected != selected;
+      old.format != format || old.emoji != emoji || old.selected != selected || old.dark != dark;
 }
 
 class ConnectionPainter extends CustomPainter {

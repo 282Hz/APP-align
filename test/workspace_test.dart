@@ -83,6 +83,8 @@ void main() {
       await tester.ensureVisible(manage);
       await tester.tap(manage);
       await tester.pumpAndSettle();
+      await tester.tap(find.byTooltip('페이지'));
+      await tester.pumpAndSettle();
       expect(find.text('페이지 편집'), findsOneWidget);
       await captureReview(tester, 'pages-$left');
       expect(tester.takeException(), isNull);
@@ -199,6 +201,8 @@ void main() {
       addTearDown(tester.view.resetPhysicalSize);
       addTearDown(tester.view.resetDevicePixelRatio);
       await mount(tester, c, const Size(915, 412));
+      await tester.tap(find.byTooltip('필기'));
+      await tester.pumpAndSettle();
       final pen = find.byTooltip('펜');
       await tester.tap(pen);
       await tester.pump(const Duration(milliseconds: 350));
@@ -249,6 +253,7 @@ void main() {
       addTearDown(tester.view.resetPhysicalSize);
       addTearDown(tester.view.resetDevicePixelRatio);
       await mount(tester, c, const Size(375, 800));
+      await tester.ensureVisible(find.byTooltip('보기'));
       await tester.tap(find.byTooltip('보기'));
       await tester.pumpAndSettle();
       final viewport = find.byKey(const ValueKey('document-viewport'));
@@ -289,6 +294,8 @@ void main() {
     addTearDown(tester.view.resetPhysicalSize);
     addTearDown(tester.view.resetDevicePixelRatio);
     await mount(tester, c, const Size(915, 412));
+    await tester.tap(find.byTooltip('필기'));
+    await tester.pumpAndSettle();
     final highlighter = find.byTooltip('형광펜');
     await tester.tap(highlighter);
     await tester.pump(const Duration(milliseconds: 75));
@@ -313,11 +320,57 @@ void main() {
     await mount(tester, c, const Size(412, 915));
     await tester.tap(find.text('폴더 만들기'));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('다음'));
+    await captureReview(tester, 'folder-create');
+    await tester.tap(find.byTooltip('이모지 선택'));
+    await tester.pumpAndSettle();
+    await captureReview(tester, 'folder-emoji');
+    await tester.enterText(find.byType(TextField).last, '현미경');
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('현미경 연구'));
     await tester.pumpAndSettle();
     await tester.enterText(find.byType(TextField).first, '연구');
-    await tester.tap(find.text('완료'));
+    await tester.tap(find.text('만들기'));
     await tester.pumpAndSettle();
     expect(c.data.nodes.single.name, '연구');
+    expect(c.data.nodes.single.emoji, '🔬');
   });
+
+  testWidgets('portrait tool menu swipes independently and mode long-press changes handedness', (tester) async {
+    final c = fixture(documents: true);
+    addTearDown(c.dispose);
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    await mount(tester, c, const Size(390, 844));
+    final mode = find.byTooltip('문서');
+    expect(tester.getSize(mode), const Size.square(64));
+    expect(find.byTooltip('펜'), findsNothing);
+    await tester.tap(find.byTooltip('필기'));
+    await tester.pumpAndSettle();
+    await captureReview(tester, 'design-ink-tools');
+    await tester.tap(find.byTooltip('펜'));
+    await tester.pump(const Duration(milliseconds: 350));
+    await tester.pumpAndSettle();
+    await captureReview(tester, 'design-pen-presets');
+    final dock = find.byKey(const PageStorageKey('main-tools'));
+    await tester.drag(dock, const Offset(-115, 0));
+    await tester.pumpAndSettle();
+    await captureReview(tester, 'design-dock-swiped');
+    final view = find.byTooltip('보기');
+    expect(tester.getCenter(view).dx, lessThan(tester.getTopLeft(mode).dx));
+    await tester.longPress(mode);
+    await tester.pumpAndSettle();
+    expect(c.leftHand, isFalse);
+    await captureReview(tester, 'design-handedness-menu');
+    await tester.tap(find.text('왼손잡이용'));
+    await tester.pumpAndSettle();
+    expect(c.leftHand, isTrue);
+    expect(tester.getTopLeft(mode).dx, 12);
+    await tester.tap(mode);
+    await tester.pumpAndSettle();
+    expect(c.inDocuments, isFalse);
+    expect(find.byTooltip('폴더'), findsOneWidget);
+    await captureReview(tester, 'design-left-folders');
+    expect(tester.takeException(), isNull);
+  });
+
 }

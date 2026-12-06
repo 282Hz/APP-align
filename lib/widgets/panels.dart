@@ -9,10 +9,10 @@ Future<T?> panel<T>(BuildContext context,String title,Widget Function(BuildConte
       padding:EdgeInsets.only(bottom:MediaQuery.viewInsetsOf(context).bottom),
       child:ConstrainedBox(constraints:BoxConstraints(maxHeight:MediaQuery.sizeOf(context).height*.88),
         child:Column(mainAxisSize:MainAxisSize.min,children:[
-          Padding(padding:const EdgeInsets.only(left:20,right:8),child:Row(children:[
+          Padding(padding:const EdgeInsets.only(left:18,right:8),child:Row(children:[
             Expanded(child:Text(title,style:Theme.of(context).textTheme.titleMedium)),
             IconButton(tooltip:'닫기',onPressed:()=>Navigator.pop(context),icon:const Icon(Icons.close))])),
-          Flexible(child:SingleChildScrollView(padding:const EdgeInsets.fromLTRB(20,8,20,24),child:builder(context)))]))));
+          Flexible(child:SingleChildScrollView(padding:const EdgeInsets.fromLTRB(18,4,18,16),child:builder(context)))]))));
 
 Future<String?> askText(BuildContext context,String title,{String value='',String label='이름',bool multiline=false}) async {
   final input=TextEditingController(text:value);
@@ -105,7 +105,7 @@ class BigBOverlay extends StatelessWidget {
     final theme = Theme.of(context);
     return Stack(children: [
       Positioned.fill(child: ModalBarrier(
-        color: Colors.black.withValues(alpha: .17), dismissible: true,
+        color: Colors.black.withValues(alpha: .22), dismissible: true,
         onDismiss: onClose, semanticsLabel: '설정 닫기',
       )),
       Align(
@@ -120,8 +120,8 @@ class BigBOverlay extends StatelessWidget {
             constraints: BoxConstraints(
               minHeight: minHeight.clamp(0.0, box.maxHeight),
               maxHeight: box.maxHeight,
-              minWidth: side ? 0 : math.min(box.maxWidth, 640),
-              maxWidth: side ? math.min(box.maxWidth, wide ? 620 : 380) : math.min(box.maxWidth, 640),
+              minWidth: side ? math.min(box.maxWidth * .46, wide ? 620 : 400) : math.min(box.maxWidth, 640),
+              maxWidth: side ? math.min(box.maxWidth * .46, wide ? 620 : 400) : math.min(box.maxWidth, 640),
             ),
             child: Material(
               key: const ValueKey('big-b'),
@@ -129,7 +129,11 @@ class BigBOverlay extends StatelessWidget {
               clipBehavior: Clip.antiAlias,
               shape: RoundedRectangleBorder(
                 side: BorderSide(color: theme.colorScheme.outlineVariant),
-                borderRadius: const BorderRadius.all(Radius.circular(10)),
+                borderRadius: side
+                    ? BorderRadius.horizontal(
+                        left: left ? Radius.zero : const Radius.circular(16),
+                        right: left ? const Radius.circular(16) : Radius.zero)
+                    : const BorderRadius.vertical(top: Radius.circular(20)),
               ),
               child: FocusScope(
                 autofocus: true,
@@ -142,8 +146,8 @@ class BigBOverlay extends StatelessWidget {
                     onHorizontalDragEnd: !side ? null : (event) {
                       if ((event.primaryVelocity ?? 0) * (left ? -1 : 1) > 140) onClose();
                     },
-                    child: SizedBox(height: 16, width: 88, child: Center(child: Container(
-                      height: 3, width: 28,
+                    child: SizedBox(height: side ? 7 : 16, width: 88, child: Center(child: Container(
+                      height: 3, width: side ? 0 : 28,
                       decoration: BoxDecoration(color: theme.colorScheme.outlineVariant,
                         borderRadius: BorderRadius.circular(2)),
                     ))),

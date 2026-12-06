@@ -138,7 +138,7 @@ class _DocumentViewState extends State<DocumentView> {
     }
     return LayoutBuilder(
       builder: (context, box) {
-        final margin = box.maxWidth < 500 ? 16.0 : 72.0;
+        final margin = box.maxWidth < 500 ? 36.0 : math.max(52.0, box.maxWidth * .26);
         renderWidth = math.max(1, math.min(950, box.maxWidth - margin));
         if (_layoutWidth != renderWidth) {
           final oldWidth = _layoutWidth;
