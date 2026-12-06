@@ -1,12 +1,15 @@
+import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 import '../../app/theme.dart';
 import '../../models/workspace.dart';
 import '../../services/pdf_service.dart';
 import '../../services/workspace_controller.dart';
 import '../../widgets/panels.dart';
+import '../../widgets/document_tools.dart';
 import '../../widgets/workspace_layout.dart';
 import '../mindmap/mindmap_view.dart';
 import 'page_surface.dart';
@@ -18,7 +21,9 @@ class BPanel extends StatefulWidget {
   final VoidCallback onClose;
   final VoidCallback onNewPage, onPageSettings;
   final bool showScript, expanded;
-  final VoidCallback? onResize;
+  final VoidCallback? onResize, onTools;
+  final ScrollController? scroll;
+  final ValueChanged<bool>? onDragActive;
   final void Function(List<NotePage>) onExtract;
   const BPanel({
     super.key,
@@ -30,6 +35,9 @@ class BPanel extends StatefulWidget {
     this.showScript = false,
     this.expanded = false,
     this.onResize,
+    this.onTools,
+    this.scroll,
+    this.onDragActive,
     required this.onExtract,
     this.pdf,
   });
@@ -41,12 +49,45 @@ class _BPanelState extends State<BPanel> {
   WorkspaceController get c => widget.controller;
   final selected = <String>{};
   bool bookmarks = false;
+  final _grid = GlobalKey();
+  Timer? _autoScroll;
+  Offset? _dragPosition;
+  final _fallbackScroll = ScrollController();
+  ScrollController get _scroll => widget.scroll ?? _fallbackScroll;
+
+  void _dragStart() {
+    widget.onDragActive?.call(true);
+    HapticFeedback.selectionClick();
+  }
+
+  void _dragUpdate(DragUpdateDetails details) {
+    _dragPosition = details.globalPosition;
+    _autoScroll ??= Timer.periodic(const Duration(milliseconds: 16), (_) {
+      final grid = _grid.currentContext?.findRenderObject();
+      if (grid is! RenderBox || !_scroll.hasClients || _dragPosition == null) return;
+      final y = grid.globalToLocal(_dragPosition!).dy;
+      const edge = 42;
+      final velocity = y < edge ? (y - edge).clamp(-42.0, 0.0) :
+        (y - (grid.size.height - edge)).clamp(0.0, 42.0);
+      final next = (_scroll.offset + velocity * .21).clamp(0.0, _scroll.position.maxScrollExtent);
+      if (next != _scroll.offset) _scroll.jumpTo(next);
+    });
+  }
+
+  void _dragEnd() {
+    _autoScroll?.cancel();
+    _autoScroll = null;
+    _dragPosition = null;
+    widget.onDragActive?.call(false);
+  }
   bool get script => widget.showScript;
   String? scriptPage;
   TextEditingController? scriptInput;
   @override
   void dispose() {
     scriptInput?.dispose();
+    _autoScroll?.cancel();
+    _fallbackScroll.dispose();
     super.dispose();
   }
 
@@ -56,7 +97,7 @@ class _BPanelState extends State<BPanel> {
     final isDoc = c.inDocuments;
     final layout = WorkspaceLayout(MediaQuery.sizeOf(context));
     return Material(
-      color: Theme.of(context).colorScheme.surface,
+      color: isDoc && !script ? context.toolStrip : Theme.of(context).colorScheme.surface,
       borderRadius: BorderRadius.circular(18),
       clipBehavior: Clip.antiAlias,
       child: Column(
@@ -74,6 +115,10 @@ class _BPanelState extends State<BPanel> {
                         : '폴더 관리',
                     style: TextStyle(fontSize: layout.title, fontWeight: FontWeight.w700),
                   ),
+                ),
+                if (widget.onTools != null) IconButton(
+                  tooltip: '전체 도구', onPressed: widget.onTools,
+                  icon: const Icon(Icons.tune, size: 18),
                 ),
                 if (widget.onResize != null) IconButton(
                   tooltip: widget.expanded ? '페이지 창 축소' : '페이지 창 확대',
@@ -120,6 +165,7 @@ class _BPanelState extends State<BPanel> {
                   _pageAction('책갈피', Icons.bookmark_outline, c.locked ? null : () => _pageMenu(c.page!)),
                   _pageAction('추출', Icons.content_cut, _extract),
                   _pageAction('삭제', Icons.delete_outline, c.locked ? null : _delete),
+                  _pageAction('용지', Icons.description_outlined, c.locked ? null : widget.onPageSettings),
                 ]),
               ),
             ],
@@ -196,15 +242,8 @@ class _BPanelState extends State<BPanel> {
     );
   }
 
-  Widget _pageAction(String label, IconData icon, VoidCallback? onTap) => InkWell(
-    onTap: onTap, borderRadius: BorderRadius.circular(6),
-    child: SizedBox(width: WorkspaceLayout(MediaQuery.sizeOf(context)).hit + 4,
-      height: WorkspaceLayout(MediaQuery.sizeOf(context)).hit, child: Column(
-      mainAxisAlignment: MainAxisAlignment.center, children: [
-        Icon(icon, size: WorkspaceLayout(MediaQuery.sizeOf(context)).headerIcon, color: onTap == null ? Theme.of(context).disabledColor : null),
-        Text(label, style: TextStyle(fontSize: WorkspaceLayout(MediaQuery.sizeOf(context)).tablet ? 13 : 11)),
-      ],
-    )),
+  Widget _pageAction(String label, IconData icon, VoidCallback? onTap) => Padding(
+    padding: const EdgeInsets.only(right: 6), child: ToolFilter(label: label, icon: icon, onTap: onTap),
   );
 
   Future<void> _insertMenu() async {
@@ -280,8 +319,9 @@ class _BPanelState extends State<BPanel> {
         pages = c.active!.pages
             .where((p) => !bookmarks || p.bookmark != null)
             .toList();
-    return LayoutBuilder(builder: (context, constraints) => GridView.builder(
-      key: const ValueKey('page-thumbnails'),
+    selected.retainAll(doc.pages.map((page) => page.id).toSet());
+    return LayoutBuilder(key: _grid, builder: (context, constraints) => GridView.builder(
+      key: const ValueKey('page-thumbnails'), controller: _scroll, primary: false,
       gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
         crossAxisCount: constraints.maxWidth >= 660 ? 4 : constraints.maxWidth >= 312 ? 3 : 2,
         childAspectRatio: .70,
@@ -319,7 +359,7 @@ class _BPanelState extends State<BPanel> {
               c.setPage(index);
             }
           },
-          onLongPress: () => _pageMenu(p),
+          onLongPress: c.locked || bookmarks ? () => _pageMenu(p) : null,
           child: Container(
             padding: const EdgeInsets.all(5),
             decoration: BoxDecoration(
@@ -358,9 +398,20 @@ class _BPanelState extends State<BPanel> {
                   mainAxisAlignment: MainAxisAlignment.center,
                   children: [
                     Text('${index + 1}', style: const TextStyle(fontSize: 11)),
+                    if (!bookmarks && !c.locked)
+                      InkWell(
+                        onTap: () => setState(() { if (!selected.add(p.id)) selected.remove(p.id); }),
+                        child: Semantics(label: '${index + 1}쪽 선택', checked: selected.contains(p.id), child: Padding(
+                          padding: const EdgeInsets.all(4),
+                          child: Icon(selected.contains(p.id) ? Icons.check_box : Icons.check_box_outline_blank, size: 16),
+                        )),
+                      ),
                     if (p.bookmark != null)
                       const Icon(Icons.bookmark, size: 12),
-                    if (p.effects.isNotEmpty)
+                    if (!c.locked)
+                      Flexible(child: InkWell(onTap: () => _pageMenu(p),
+                        child: const Padding(padding: EdgeInsets.all(4), child: Icon(Icons.more_horiz, size: 16)))),
+                    if (c.locked && p.effects.isNotEmpty)
                       Flexible(
                         child: InkWell(
                           onTap: () => _effects(p),
@@ -387,15 +438,23 @@ class _BPanelState extends State<BPanel> {
                   ? null
                   : const Border(top: BorderSide(color: photoYellow, width: 4)),
             ),
-            child: level == 2
+            child: level == 2 && !c.locked && !bookmarks
                 ? LongPressDraggable<List<String>>(
                     data: selected.contains(p.id) ? selected.toList() : [p.id],
+                    maxSimultaneousDrags: 1,
+                    onDragStarted: _dragStart,
+                    onDragUpdate: _dragUpdate,
+                    onDragEnd: (_) => _dragEnd(),
                     feedback: Material(
                       elevation: 2,
-                      child: SizedBox(width: 90, height: 120, child: tile),
+                      child: SizedBox(
+                        width: (constraints.maxWidth - 16 - (constraints.maxWidth >= 660 ? 18 : constraints.maxWidth >= 312 ? 12 : 6)) /
+                          (constraints.maxWidth >= 660 ? 4 : constraints.maxWidth >= 312 ? 3 : 2),
+                        child: AspectRatio(aspectRatio: .70, child: tile),
+                      ),
                     ),
-                    childWhenDragging: Opacity(opacity: .35, child: tile),
-                    child: tile,
+                    childWhenDragging: Opacity(opacity: .3, child: tile),
+                    child: _dragPosition != null && selected.contains(p.id) ? Opacity(opacity: .3, child: tile) : tile,
                   )
                 : tile,
           ),

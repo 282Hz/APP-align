@@ -5,6 +5,7 @@ import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 
 import '../../core/ids.dart';
+import '../../widgets/document_tools.dart';
 import '../../models/workspace.dart';
 import '../../services/pdf_service.dart';
 import '../../services/workspace_controller.dart';
@@ -43,7 +44,7 @@ class DocumentView extends StatefulWidget {
   State<DocumentView> createState() => DocumentViewState();
 }
 
-class DocumentViewState extends State<DocumentView> {
+class DocumentViewState extends State<DocumentView> with SingleTickerProviderStateMixin {
   WorkspaceController get c => widget.controller;
   late ScrollController scroll;
   final transform = TransformationController();
@@ -63,6 +64,15 @@ class DocumentViewState extends State<DocumentView> {
   Offset? _touchDown, _lastTap;
   Duration? _lastTapAt, _touchDownAt;
   bool _touchMoved = false;
+  final _pageFingers = <int>{};
+  VelocityTracker? _pageVelocity;
+  int? _pagePointer;
+  int _scrollRequest = 0;
+  bool _pageJump = false;
+  int _turnDirection = 1;
+  String? _turnPage;
+  late final _turn = AnimationController(vsync: this, duration: const Duration(milliseconds: 220), value: 1);
+
   Offset? _zoomScene;
   String get _scrollKey => widget.readOnly ? 'referenceScroll' : 'scroll';
   String get _zoomKey => widget.readOnly ? 'referenceZoom' : 'zoom';
@@ -109,7 +119,7 @@ class DocumentViewState extends State<DocumentView> {
     widget.onScroll?.call(offset - _previous);
     _previous = offset;
     final doc = c.data.documents[widget.documentId];
-    if (doc != null && (widget.readOnly || c.activeId == widget.documentId)) {
+    if (!_pageJump && doc != null && (widget.readOnly || c.activeId == widget.documentId)) {
       var top = 0.0, index = 0;
       for (var i = 0; i < doc.pages.length; i++) {
         final h =
@@ -144,6 +154,7 @@ class DocumentViewState extends State<DocumentView> {
     saveTimer?.cancel();
     scroll.dispose();
     transform.dispose();
+    _turn.dispose();
     super.dispose();
   }
 
@@ -163,13 +174,17 @@ class DocumentViewState extends State<DocumentView> {
     final index = c.pageIndex(widget.documentId);
     if (!widget.readOnly && _requested != index) {
       _requested = index;
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (scroll.positions.length == 1)
-          scroll.animateTo(
-            pageOffset(index).clamp(0, scroll.position.maxScrollExtent),
-            duration: const Duration(milliseconds: 240),
-            curve: Curves.easeOutCubic,
-          );
+      final request = ++_scrollRequest;
+      WidgetsBinding.instance.addPostFrameCallback((_) async {
+        if (!mounted || request != _scrollRequest || scroll.positions.length != 1) return;
+        _pageJump = true;
+        final destination = pageOffset(index).clamp(0.0, scroll.position.maxScrollExtent);
+        if (MediaQuery.disableAnimationsOf(context)) {
+          scroll.jumpTo(destination);
+        } else {
+          await scroll.animateTo(destination, duration: const Duration(milliseconds: 220), curve: Curves.easeOutCubic);
+        }
+        if (mounted && request == _scrollRequest) _pageJump = false;
       });
     }
     return LayoutBuilder(
@@ -254,14 +269,17 @@ class DocumentViewState extends State<DocumentView> {
               if (_firstFinger == event.pointer &&
                   (event.localPosition - _touchDown!).distance > 5)
                 _touchMoved = true;
+              if (event.pointer == _pagePointer) _pageVelocity?.addPosition(event.timeStamp, event.localPosition);
               _zoomRecognizer?.consider(event);
             },
             onPointerCancel: (event) {
               _releasePen(event);
+              _finishPageSwipe(event, cancelled: true);
               _finishTap(event, cancelled: true);
             },
             onPointerUp: (event) {
               _releasePen(event);
+              _finishPageSwipe(event);
               _finishTap(event);
               if (!widget.readOnly && _pull > 105 && !c.locked && event.kind == PointerDeviceKind.touch) {
                 c.activate(widget.documentId);
@@ -321,10 +339,16 @@ class DocumentViewState extends State<DocumentView> {
                           bottom: widget.readOnly ? 36 : math.max(60, widget.bottomOverlay),
                         ),
                         cacheExtent: 500,
+                        findChildIndexCallback: (key) {
+                          if (key is! ValueKey<String>) return null;
+                          final index = doc.pages.indexWhere((page) => page.id == key.value);
+                          return index < 0 ? null : index;
+                        },
                         itemCount: doc.pages.length,
                         itemBuilder: (context, i) {
                           final p = doc.pages[i];
                           return Align(
+                            key: ValueKey(p.id),
                             alignment: Alignment.topCenter,
                             child: Padding(
                               padding: const EdgeInsets.only(bottom: 24),
@@ -332,12 +356,17 @@ class DocumentViewState extends State<DocumentView> {
                                 width: renderWidth,
                                 child: AspectRatio(
                                   aspectRatio: p.displayWidth / p.displayHeight,
-                                  child: DocumentOpening(
+                                  child: AnimatedBuilder(animation: _turn,
+                                    builder: (context, child) => _turnPage != p.id || _turn.isCompleted
+                                      ? child!
+                                      : Opacity(opacity: _turn.value, child: Transform.translate(
+                                        offset: Offset(_turnDirection * 22 * (1 - _turn.value), 0), child: child)),
+                                    child: DocumentOpening(
                                     origin: p.id == _openingPage ? widget.openingOrigin : null,
                                     onComplete: widget.onOpeningComplete,
                                     child: DecoratedBox(
                                     decoration: BoxDecoration(
-                                      color: Colors.white,
+                                      color: context.toolBackground,
                                     ),
                                     child: ColorFiltered(
                                       colorFilter:
@@ -383,6 +412,7 @@ class DocumentViewState extends State<DocumentView> {
                                 ),
                                       ),
                                     ),
+                                  ),
                                   ),
                                 ),
                               ),
@@ -449,6 +479,16 @@ class DocumentViewState extends State<DocumentView> {
   }
 
   void _pointerDown(PointerDownEvent event) {
+    if (event.kind == PointerDeviceKind.touch) {
+      _pageFingers.add(event.pointer);
+      if (_pageFingers.length == 1 && _canPageSwipe) {
+        _pagePointer = event.pointer;
+        _pageVelocity = VelocityTracker.withKind(event.kind)..addPosition(event.timeStamp, event.localPosition);
+      } else {
+        _pagePointer = null;
+        _pageVelocity = null;
+      }
+    }
     if (!widget.readOnly &&
         !c.locked &&
         c.tool != InkTool.hand &&
@@ -472,6 +512,35 @@ class DocumentViewState extends State<DocumentView> {
     _touchDown = event.localPosition;
     _touchDownAt = event.timeStamp;
     _touchMoved = false;
+  }
+
+  bool get _canPageSwipe => !widget.readOnly && c.tool == InkTool.hand && !c.laser &&
+    c.inlineText == null && _zoomStart == null && _writingPen == null && !_pageJump &&
+    transform.value.getMaxScaleOnAxis() < 1.001;
+
+  void _finishPageSwipe(PointerEvent event, {bool cancelled = false}) {
+    _pageFingers.remove(event.pointer);
+    if (event.pointer != _pagePointer) return;
+    _pagePointer = null;
+    final tracker = _pageVelocity;
+    _pageVelocity = null;
+    if (cancelled || !_canPageSwipe || tracker == null || _touchDown == null) return;
+    final delta = event.localPosition - _touchDown!;
+    final velocity = tracker.getVelocity().pixelsPerSecond.dx;
+    if (delta.dx.abs() < delta.dy.abs() * 1.3 || delta.dx.abs() < 12 ||
+        (delta.dx.abs() <= 65 && (velocity.abs() <= 160 || velocity.sign != delta.dx.sign))) return;
+    final doc = c.data.documents[widget.documentId];
+    if (doc == null) return;
+    final step = delta.dx < 0 ? 1 : -1;
+    final index = c.pageIndex(widget.documentId) + step;
+    if (index < 0 || index >= doc.pages.length) return;
+    c.activate(widget.documentId);
+    if (!MediaQuery.disableAnimationsOf(context)) {
+      _turnDirection = step;
+      _turnPage = doc.pages[index].id;
+      _turn.forward(from: 0);
+    }
+    c.setPage(index, widget.documentId);
   }
 
   void _releasePen(PointerEvent event) {

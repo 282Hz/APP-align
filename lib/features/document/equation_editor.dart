@@ -1,5 +1,4 @@
 import 'dart:math' as math;
-import 'dart:typed_data';
 import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
@@ -8,7 +7,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_math_fork/flutter_math.dart';
 
 import '../../core/equation_input.dart';
-import '../../widgets/panels.dart';
+import '../../widgets/document_tools.dart';
 
 const equationFontSize = 24.0;
 
@@ -19,11 +18,97 @@ Future<EquationResult?> editEquation(
   required Color paper,
   required Color ink,
   String source = '',
-}) => panel<EquationResult>(
-  context,
-  source.isEmpty ? '수식 삽입' : '수식 편집',
-  (_) => _EquationEditor(source: source, paper: paper, ink: ink),
+  bool leftHand = false,
+}) => showGeneralDialog<EquationResult>(
+  context: context,
+  barrierColor: Colors.transparent,
+  transitionDuration: Duration.zero,
+  pageBuilder: (routeContext, _, _) => SafeArea(
+    child: AnimatedPadding(
+      duration: const Duration(milliseconds: 150),
+      padding: EdgeInsets.only(
+        bottom: MediaQuery.viewInsetsOf(routeContext).bottom,
+      ),
+      child: _EquationSheet(
+        source: source,
+        paper: paper,
+        ink: ink,
+        leftHand: leftHand,
+      ),
+    ),
+  ),
 );
+
+class _EquationSheet extends StatefulWidget {
+  const _EquationSheet({
+    required this.source,
+    required this.paper,
+    required this.ink,
+    required this.leftHand,
+  });
+  final bool leftHand;
+  final String source;
+  final Color paper, ink;
+
+  @override
+  State<_EquationSheet> createState() => _EquationSheetState();
+}
+
+class _EquationSheetState extends State<_EquationSheet> {
+  final _scroll = ScrollController();
+  bool _expanded = false;
+
+  @override
+  void dispose() {
+    _scroll.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final media = MediaQuery.sizeOf(context);
+    void close() => Navigator.pop(context);
+    return DocumentToolPanel(
+      side: media.width >= 560 && media.width > media.height,
+      left: widget.leftHand,
+      expanded: _expanded,
+      onResize: (value) => setState(() => _expanded = value),
+      onClose: close,
+      scroll: _scroll,
+      child: Column(
+        children: [
+          Row(
+            children: [
+              const SizedBox(width: 16),
+              Expanded(
+                child: Text(
+                  widget.source.isEmpty ? '수식 삽입' : '수식 편집',
+                  style: Theme.of(context).textTheme.titleMedium,
+                ),
+              ),
+              IconButton(
+                tooltip: '닫기',
+                icon: const Icon(Icons.close, size: 19),
+                onPressed: close,
+              ),
+            ],
+          ),
+          Expanded(
+            child: SingleChildScrollView(
+              controller: _scroll,
+              padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
+              child: _EquationEditor(
+                source: widget.source,
+                paper: widget.paper,
+                ink: widget.ink,
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
 
 class _EquationEditor extends StatefulWidget {
   const _EquationEditor({
@@ -48,8 +133,11 @@ class _EquationEditorState extends State<_EquationEditor> {
     ('합', r'\sum', r'\sum_{□}^{□} '),
     ('적분', r'\int', r'\int_{□}^{□} '),
     ('극한', r'\lim', r'\lim_{□\to□} '),
-    ('행렬', r'\left(\begin{smallmatrix}a&b\\c&d\end{smallmatrix}\right)',
-      r'\begin{pmatrix}□ & □ \\ □ & □\end{pmatrix}'),
+    (
+      '행렬',
+      r'\left(\begin{smallmatrix}a&b\\c&d\end{smallmatrix}\right)',
+      r'\begin{pmatrix}□ & □ \\ □ & □\end{pmatrix}',
+    ),
   ];
 
   late final _templateIcons = [
@@ -307,10 +395,14 @@ class _EquationEditorState extends State<_EquationEditor> {
                       child: TextButton(
                         style: TextButton.styleFrom(
                           minimumSize: const Size(0, 48),
-                          padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 3),
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 4,
+                            vertical: 3,
+                          ),
                         ),
-                        onPressed:
-                            _saving ? null : () => _insertTemplate(template),
+                        onPressed: _saving
+                            ? null
+                            : () => _insertTemplate(template),
                         child: Semantics(
                           label: name,
                           child: ExcludeSemantics(child: _templateIcons[index]),

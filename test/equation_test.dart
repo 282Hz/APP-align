@@ -12,6 +12,7 @@ import 'package:flutter_math_fork/flutter_math.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'ui_review_capture.dart';
+import 'ui_tool_actions.dart';
 
 void main() {
   test('equation input accepts ChatGPT TeX and common Word linear forms', () {
@@ -56,8 +57,7 @@ void main() {
       AlignApp(controller: controller, pdf: PdfService(LocalStore(folder))),
     );
     await tester.pumpAndSettle();
-    await tester.tap(find.byTooltip('삽입'));
-    await tester.pumpAndSettle();
+    await selectDocumentGroup(tester, 'insert');
     final shape = find.byTooltip('도형');
     final equation = find.byTooltip('수식');
     expect(tester.getCenter(shape).dx, lessThan(tester.getCenter(equation).dx));

@@ -269,12 +269,14 @@ class PageObject {
   String lineStyle;
   List<Offset> vertices;
   List<double> corners;
+  double? fillet;
   List<DocumentTextRun> textRuns;
   bool collapsed, annotation;
   bool bold, italic, underline, strike;
   double lineHeight;
   bool get customText => bold || italic || underline || strike || lineHeight != 1.35 || fontFamily != null || textBackground != null || textRuns.isNotEmpty;
-  bool get customShape => vertices.isNotEmpty || corners.isNotEmpty ||
+  bool get acceptsFillet => !const {'line', 'arrow', 'circle', 'ellipse'}.contains(shape);
+  bool get customShape => vertices.isNotEmpty || corners.isNotEmpty || (fillet ?? 0) > 0 ||
       lineStyle != 'solid' || shape == 'ellipse' || shape == 'square';
   PageObject({
     String? id,
@@ -306,6 +308,7 @@ class PageObject {
     this.lineHeight = 1.35,
     List<Offset>? vertices,
     List<double>? corners,
+    this.fillet,
     List<DocumentTextRun>? textRuns,
   }) : id = id ?? newId(), vertices = vertices ?? [], corners = corners ?? [], textRuns = textRuns ?? [];
   bool get hasRasterAppearance => asset != null && (kind == 'image' || kind == 'equation');
@@ -340,6 +343,7 @@ class PageObject {
     if (lineStyle != 'solid') 'lineStyle': lineStyle,
     if (vertices.isNotEmpty) 'vertices': [for (final v in vertices) [v.dx, v.dy]],
     if (corners.isNotEmpty) 'corners': corners,
+    if (fillet != null) 'fillet': fillet,
     if (sourceRect != null)
       'sourceRect': [
         sourceRect!.left,
@@ -380,6 +384,7 @@ class PageObject {
     vertices: [for (final v in j['vertices'] as List? ?? const [])
       Offset(number(v[0]), number(v[1]))],
     corners: [for (final value in j['corners'] as List? ?? const []) number(value)],
+    fillet: j['fillet'] == null ? null : number(j['fillet']).clamp(0.0, double.infinity),
     sourceRect: j['sourceRect'] == null
         ? null
         : Rect.fromLTWH(
