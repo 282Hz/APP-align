@@ -1139,7 +1139,8 @@ class _StrokePreview extends CustomPainter {
       stroke.points = [];
       final text = TextPainter(
         text: TextSpan(text: '안녕하세요, 282Hz입니다', style: TextStyle(
-          fontSize: 15, color: stroke.tool == InkTool.highlighter ? graphite : Color(stroke.color),
+          fontFamily: 'sans-serif', fontSize: 15,
+          color: stroke.tool == InkTool.highlighter ? graphite : Color(stroke.color),
           fontFamilyFallback: const ['Malgun Gothic', 'Noto Sans CJK KR'])),
         textDirection: TextDirection.ltr, maxLines: 1,
       )..layout(maxWidth: size.width);
