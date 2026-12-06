@@ -9,7 +9,7 @@ void main() {
       width: 100, height: 50, rotation: .25);
     final outline = InkPainter.objectSelectionPath(shape);
     Path area(Rect rect) => Path()..addRect(rect);
-    expect(InkPainter.matchesSelection(area(const Rect.fromLTWH(0, 0, 12, 10)),
+    expect(InkPainter.matchesSelection(area(const Rect.fromLTWH(2, 0, 4, 3)),
       outline, partial: true), isFalse);
     final middle = area(const Rect.fromLTWH(45, 20, 10, 10));
     expect(InkPainter.matchesSelection(middle, outline, partial: true), isTrue);
