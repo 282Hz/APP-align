@@ -100,7 +100,7 @@ class PptxService {
     var id=2;final effects=<String>[];
     for(final effect in page.effects){final target=ids[effect.objectId];if(target==null)continue;
       final outer=id++,inner=id++,behavior=id++;
-      final common='<p:cBhvr><p:cTn id="$behavior" dur="${effect.kind==EffectKind.fade?300:effect.kind==EffectKind.move?450:1}" fill="hold"/><p:tgtEl><p:spTgt spid="$target"/></p:tgtEl>${effect.kind==EffectKind.appear||effect.kind==EffectKind.disappear?'<p:attrNameLst><p:attrName>style.visibility</p:attrName></p:attrNameLst>':''}</p:cBhvr>';
+      final common='<p:cBhvr><p:cTn id="$behavior" dur="${effect.kind==EffectKind.fade || effect.kind==EffectKind.move ? effect.milliseconds : 1}" fill="hold"/><p:tgtEl><p:spTgt spid="$target"/></p:tgtEl>${effect.kind==EffectKind.appear||effect.kind==EffectKind.disappear?'<p:attrNameLst><p:attrName>style.visibility</p:attrName></p:attrNameLst>':''}</p:cBhvr>';
       final action=switch(effect.kind){
         EffectKind.fade=>'<p:animEffect transition="in" filter="fade">$common</p:animEffect>',
         EffectKind.move=>'<p:animMotion origin="layout" path="M -0.1 0 L 0 0 E" pathEditMode="relative">$common</p:animMotion>',

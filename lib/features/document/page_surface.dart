@@ -31,7 +31,13 @@ class _PageSurfaceState extends State<PageSurface> with TickerProviderStateMixin
   int transitionIndex=-1;bool transitionForward=true;
   @override void initState(){super.initState();effectAnimation=AnimationController(vsync:this,duration:const Duration(milliseconds:300))..value=1..addListener((){live.value++;});laserFade=AnimationController(vsync:this,duration:const Duration(milliseconds:500))..value=1..addListener((){live.value++;});}
   @override void didUpdateWidget(covariant PageSurface oldWidget){super.didUpdateWidget(oldWidget);
-    if(oldWidget.effectStep!=widget.effectStep){transitionForward=widget.effectStep>oldWidget.effectStep;transitionIndex=transitionForward?oldWidget.effectStep:widget.effectStep;effectAnimation.forward(from:0);}
+    if(oldWidget.effectStep!=widget.effectStep){
+      transitionForward=widget.effectStep>oldWidget.effectStep;
+      transitionIndex=transitionForward?oldWidget.effectStep:widget.effectStep;
+      final effect = page.effects.elementAtOrNull(transitionIndex);
+      effectAnimation.duration = Duration(milliseconds: effect?.milliseconds ?? 300);
+      effectAnimation.forward(from:0);
+    }
   }
   List<InkPoint> points=[];
   final selected=<String>{};
@@ -789,10 +795,31 @@ class _PageSurfaceState extends State<PageSurface> with TickerProviderStateMixin
         c.changed();Navigator.pop(ctx);},child:const Text('적용'))])));
   }
   void _animation() {
-    panel<void>(context,'애니메이션',(ctx)=>Column(children:[for(final kind in EffectKind.values)
-      ListTile(title:Text(['나타나기','사라지기','페이드','이동'][kind.index]),onTap:(){c.checkpoint(widget.documentId);
-        for(final o in page.objects.where((o)=>selected.contains(o.id)))page.effects.add(PageEffect(objectId:o.id,kind:kind));c.changed();Navigator.pop(ctx);})]));
+    var automatic = false;
+    var speed = 650;
+    panel<void>(context, '애니메이션', (context) => StatefulBuilder(
+      builder: (context, update) => Column(children: [
+        Wrap(spacing: 5, children: [
+          for (final (auto, name) in const [(false, '터치'), (true, '자동')])
+            ChoiceChip(label: Text(name), selected: automatic == auto,
+              onSelected: (_) => update(() => automatic = auto)),
+          for (final (duration, name) in const [(300, '빠르게'), (650, '보통'), (1000, '느리게')])
+            ChoiceChip(label: Text(name), selected: duration == speed,
+              onSelected: (_) => update(() => speed = duration)),
+        ]),
+        for (final kind in EffectKind.values)
+          ListTile(title: Text(['나타나기', '사라지기', '페이드', '이동'][kind.index]), onTap: () {
+            c.mutatePage((page) {
+              for (final object in page.objects.where((object) => selected.contains(object.id))) {
+                page.effects.add(PageEffect(objectId: object.id, kind: kind, automatic: automatic, milliseconds: speed));
+              }
+            }, documentId: widget.documentId, pageId: widget.pageId);
+            Navigator.pop(context);
+          }),
+      ]),
+    ));
   }
+
   void _cropImage(PageObject object) {
     var inset=0.0;
     panel<void>(context,'자르기',(ctx)=>StatefulBuilder(builder:(context,set)=>Column(children:[

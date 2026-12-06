@@ -1,7 +1,9 @@
 import 'dart:convert';
+import 'dart:io';
 import 'dart:ui' show AppExitResponse;
 import 'dart:math' as math;
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:file_picker/file_picker.dart';
 import '../../app/theme.dart';
 import '../../core/ids.dart';
@@ -100,7 +102,8 @@ class _WorkspaceScreenState extends State<WorkspaceScreen> with WidgetsBindingOb
               bottom: 4,
               width: side ? dockWidth : null,
               child: Opacity(opacity: name == null ? 1 : 0,
-                child: side ? Center(child: _dock(side, size)) : _dock(side, size)),
+                child: side ? Align(alignment: left ? Alignment.centerLeft : Alignment.centerRight,
+                  child: _dock(side, size)) : _dock(side, size)),
             ),
             if (tools && c.inDocuments) Positioned(
               left: side ? (left ? dockWidth + 7 : null) : 6,
@@ -384,6 +387,7 @@ class _WorkspaceScreenState extends State<WorkspaceScreen> with WidgetsBindingOb
             44, () => c.usePreset(preset), floating: true, tint: Color(preset.color),
             selected: preset.key == c.currentPreset.key),
       if (category == 'insert' && group == InkTool.figure) ...[
+        if (Platform.isAndroid) action('촬영', Icons.photo_camera_outlined, () => _insertImage(camera: true)),
         action('갤러리', Icons.photo_library_outlined, () => _insertImage(gallery: true)),
         action('그림 파일', Icons.add_photo_alternate_outlined, _insertImage),
         action('Figure 영역', Icons.crop_free, () => _selectTool(InkTool.figure), selected: true),
@@ -467,15 +471,28 @@ class _WorkspaceScreenState extends State<WorkspaceScreen> with WidgetsBindingOb
   Widget _gridPanel() {
     final selected = c.settings['recentGrid'] as String? ?? 'gridMedium';
     return _details('그리드 설정', Column(children: [
-      Wrap(alignment: WrapAlignment.center, spacing: 4, children: [
-        for (final preset in GridPreset.values)
-          ChoiceChip(label: SizedBox(width: 80, child: Column(children: [
-            SizedBox(height: 32, child: CustomPaint(
-              size: const Size(80, 32), painter: GridPainter(preset, preview: true))),
-            Text(preset.label, style: const TextStyle(fontSize: 11)),
-          ])), showCheckmark: false, selected: preset.name == selected,
-            onSelected: (_) => c.setting('recentGrid', preset.name)),
-      ]),
+      LayoutBuilder(builder: (context, constraints) {
+        final width = math.min(112.0, (constraints.maxWidth - 8) / 3);
+        final scheme = Theme.of(context).colorScheme;
+        return Wrap(alignment: WrapAlignment.center, spacing: 4, runSpacing: 4, children: [
+          for (final preset in GridPreset.values)
+            SizedBox(width: width, height: 63, child: OutlinedButton(
+              key: ValueKey(preset),
+              style: OutlinedButton.styleFrom(
+                padding: const EdgeInsets.all(4),
+                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(7)),
+                backgroundColor: preset.name == selected ? alignGold.withValues(alpha: .27) : scheme.surface,
+                side: BorderSide(color: preset.name == selected ? scheme.primary : scheme.outlineVariant),
+              ),
+              onPressed: () => c.setting('recentGrid', preset.name),
+              child: Column(mainAxisAlignment: MainAxisAlignment.center, children: [
+                SizedBox(width: width, height: 31,
+                  child: CustomPaint(painter: GridPainter(preset, preview: true))),
+                FittedBox(fit: BoxFit.scaleDown, child: Text(preset.label, style: const TextStyle(fontSize: 11))),
+              ]),
+            )),
+        ]);
+      }),
       Wrap(spacing: 6, children: [
         FilledButton.tonal(onPressed: () => _applyGrid(selected, false), child: const Text('현재 창에 설정')),
         FilledButton.tonal(onPressed: () => _applyGrid(selected, true), child: const Text('모든 창에 설정')),
@@ -523,14 +540,22 @@ class _WorkspaceScreenState extends State<WorkspaceScreen> with WidgetsBindingOb
     const SizedBox(width:12),FilledButton(onPressed:_newDocument,child:const Text('새 노트'))]));
   Future<void> _newDocument() async {
     final input=TextEditingController();var paper=c.settings['defaultPaper'] as String? ?? 'A4';var landscape=paper=='16:9';
+    var background = BackgroundKind.blank;
     await panel<void>(context,'파일 만들기',(ctx)=>StatefulBuilder(builder:(context,set)=>Column(children:[
       TextField(controller:input,autofocus:true,decoration:const InputDecoration(labelText:'파일 이름')),
       const SizedBox(height:12),Row(children:[Expanded(child:DropdownButtonFormField<String>(initialValue:paper,items:[for(final p in ['A4','A5','16:9'])DropdownMenuItem(value:p,child:Text(p))],onChanged:(v)=>set((){paper=v!;landscape=paper=='16:9';}))),
         const SizedBox(width:16),IconButton(tooltip:landscape?'가로':'세로',onPressed:()=>set(()=>landscape=!landscape),icon:Icon(landscape?Icons.crop_landscape:Icons.crop_portrait))]),
-      const SizedBox(height:20),Align(alignment:Alignment.centerRight,child:FilledButton(onPressed:(){
+      const SizedBox(height: 8),
+      DropdownButtonFormField<BackgroundKind>(initialValue: background,
+        decoration: const InputDecoration(labelText: '용지 배경'),
+        items: [for (final kind in BackgroundKind.values)
+          DropdownMenuItem(value: kind, child: Text(backgroundNames[kind.index]))],
+        onChanged: (value) { if (value != null) set(() => background = value); }),
+      const SizedBox(height:12),Align(alignment:Alignment.centerRight,child:FilledButton(onPressed:(){
         var size=switch(paper){'A5'=>const Size(419.53,595.28),'16:9'=>const Size(960,540),_=>const Size(595.28,841.89)};
         if(landscape!=(size.width>size.height))size=Size(size.height,size.width);
-        c.addDocument(input.text.trim().isEmpty?'새 노트':input.text.trim(),width:size.width,height:size.height);Navigator.pop(ctx);
+        c.addDocument(input.text.trim().isEmpty?'새 노트':input.text.trim(),
+          pages: [NotePage(width: size.width, height: size.height, background: background)]);Navigator.pop(ctx);
       },child:const Text('만들기')))])));
     Future<void>.delayed(const Duration(milliseconds:400),input.dispose);
   }
@@ -877,17 +902,25 @@ class _WorkspaceScreenState extends State<WorkspaceScreen> with WidgetsBindingOb
     });
   }
 
-  Future<void> _insertImage({bool gallery = false}) async {
+  Future<void> _insertImage({bool gallery = false, bool camera = false}) async {
     final service = transfer;
     final doc = c.active;
     final page = c.page;
     if (service == null || doc == null || page == null || c.locked) return;
-    final files = await FilePicker.pickFiles(
-      type: gallery ? FileType.image : FileType.custom,
-      allowedExtensions: gallery ? null : ['png', 'jpg', 'jpeg']);
-    if (!mounted || files.isEmpty) return;
     await run('그림 삽입', () async {
-      final object = await service.imageObject(await files.first.readAsBytes(), maxSize: Size(page.width * .75, page.height * .75));
+      final Uint8List? bytes;
+      if (camera) {
+        bytes = await const MethodChannel('align_notes/camera').invokeMethod<Uint8List>('capture');
+      } else {
+        final files = await FilePicker.pickFiles(
+          type: gallery ? FileType.image : FileType.custom,
+          allowedExtensions: gallery ? null : ['png', 'jpg', 'jpeg']);
+        bytes = files.isEmpty ? null : await files.first.readAsBytes();
+      }
+      if (!mounted || bytes == null || c.locked) return;
+      final object = await service.imageObject(bytes, maxSize: Size(page.width * .75, page.height * .75));
+      if (!mounted || c.locked || !identical(c.data.documents[doc.id], doc) ||
+          !doc.pages.contains(page)) return;
       object.annotation = true;
       object.x = (page.width - object.width) / 2;
       object.y = (page.height - object.height) / 2;

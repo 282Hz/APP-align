@@ -255,7 +255,9 @@ void main() {
       expect(tester.getRect(panel).bottom, 800);
       expect(tester.getRect(viewport), bounds);
       await captureReview(tester, 'phone-grid-settings');
-      await tester.tap(find.text('좁은 줄선'));
+      await tester.tap(find.byKey(const ValueKey(GridPreset.linesNarrow)));
+      await tester.pump();
+      expect(c.settings['recentGrid'], GridPreset.linesNarrow.name);
       await tester.tap(find.text('현재 창에 설정'));
       await tester.pumpAndSettle();
       expect(c.gridFor(first), GridPreset.linesNarrow);

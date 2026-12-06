@@ -354,23 +354,27 @@ class PageEffect {
   String id, objectId;
   EffectKind kind;
   bool automatic;
+  int milliseconds;
   PageEffect({
     String? id,
     required this.objectId,
     this.kind = EffectKind.appear,
     this.automatic = false,
+    this.milliseconds = 650,
   }) : id = id ?? newId();
   Json toJson() => {
     'id': id,
     'object': objectId,
     'kind': kind.name,
     'auto': automatic,
+    if (milliseconds != 650) 'milliseconds': milliseconds,
   };
   factory PageEffect.fromJson(Json j) => PageEffect(
     id: j['id'],
     objectId: j['object'],
     kind: EffectKind.values.byName(j['kind']),
     automatic: j['auto'] ?? false,
+    milliseconds: (j['milliseconds'] as int? ?? 650).clamp(150, 2500),
   );
 }
 
