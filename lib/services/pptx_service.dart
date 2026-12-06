@@ -47,7 +47,7 @@ class PptxService {
             rotation: o.rotation, objectId: o.id);
           continue;
         }
-        if(o.kind=='image'&&o.asset!=null){picture('object-$n-$id.png',await storeFile(o.asset!),o.x,o.y,o.width,o.height,rotation:o.rotation,objectId:o.id);continue;}
+        if(o.hasRasterAppearance){picture('object-$n-$id.png',await storeFile(o.asset!),o.x,o.y,o.width,o.height,rotation:o.rotation,objectId:o.id);continue;}
         final name=escapeXml(o.id),x=xfrm(o.x,o.y,o.width,o.height,rotation:o.rotation);
         final geom=switch(o.shape){'circle'=>'ellipse','triangle'=>'triangle','star'=>'star5','hexagon'=>'hexagon','polygon'=>'pentagon','arrow'=>'rightArrow',_=>'rect'};
         final style=o.kind=='mask'?'<a:solidFill><a:srgbClr val="FFFFFF"/></a:solidFill><a:ln><a:noFill/></a:ln>':o.kind=='shape'?'<a:noFill/><a:ln w="${_emu(o.lineWidth)}"><a:solidFill><a:srgbClr val="${_color(o.color)}"/></a:solidFill></a:ln>':'<a:noFill/><a:ln><a:noFill/></a:ln>';

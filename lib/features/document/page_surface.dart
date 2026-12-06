@@ -10,6 +10,7 @@ import '../../models/workspace.dart';
 import '../../services/pdf_service.dart';
 import '../../services/workspace_controller.dart';
 import '../../widgets/panels.dart';
+import 'equation_editor.dart';
 
 const drawingTools={InkTool.pen,InkTool.fountain,InkTool.pencil,InkTool.brush,InkTool.crayon,InkTool.highlighter,InkTool.underline};
 class PageSurface extends StatefulWidget {
@@ -117,11 +118,11 @@ class _PageSurfaceState extends State<PageSurface> with TickerProviderStateMixin
           Positioned.fill(child:ValueListenableBuilder<int>(valueListenable:live,builder:(context,_,child)=>CustomPaint(
             painter:InkPainter(p,c,selected:selected,draft:heldShape == null ? draft : null,heldShape:heldShape,selection:points.map((p)=>p.offset).toList(),
               scale:scale,guides:guides,effectStep:widget.effectStep,presenting:widget.presenting,readOnly:widget.readOnly,transitionIndex:transitionIndex,progress:effectAnimation.value,transitionForward:transitionForward)))) ,
-          for(final o in p.objects.where((o)=>o.kind=='image'&&o.asset!=null && (widget.readOnly || !c.hideInk || !o.annotation && o.sourceRect == null)))
+          for(final o in p.objects.where((o)=>o.hasRasterAppearance && (widget.readOnly || !c.hideInk || !o.annotation && o.sourceRect == null)))
             AnimatedBuilder(animation:effectAnimation,builder:(context,_){
               final style=widget.presenting?objectAnimation(o,p,widget.effectStep,transitionIndex,effectAnimation.value,transitionForward):(true,1.0,0.0);
               return Positioned(left:(o.x+style.$3)*scale,top:o.y*scale,width:o.width*scale,height:o.height*scale,
-                child:IgnorePointer(child:Opacity(opacity:style.$1?style.$2:0,child:Transform.rotate(angle:o.rotation,child:widget.pdf==null?const SizedBox.shrink():Image.file(widget.pdf!.asset(o.asset!),fit:BoxFit.fill)))));
+                child:IgnorePointer(child:Opacity(opacity:style.$1?style.$2:0,child:Transform.rotate(angle:o.rotation,child:widget.pdf==null?const SizedBox.shrink():Image.file(widget.pdf!.asset(o.asset!),fit:BoxFit.fill,filterQuality:FilterQuality.medium)))));
             }),
           if (!widget.thumbnail && !widget.readOnly && !widget.presenting && !c.locked)
             Positioned.fill(child: ValueListenableBuilder<int>(
@@ -579,12 +580,47 @@ class _PageSurfaceState extends State<PageSurface> with TickerProviderStateMixin
   }
 
   void _textAt(Offset point) {
-    final object = page.objects.reversed.where((o) => (o.kind == 'text' || o.kind == 'memo') &&
+    final object = page.objects.reversed.where((o) => (o.kind == 'text' || o.kind == 'memo' || o.kind == 'equation') &&
       o.rect.contains(point)).firstOrNull;
-    if (object != null) {
+    if (object?.kind == 'equation') {
+      _editEquation(object!);
+    } else if (object != null) {
       _editText(object);
     } else if (!page.objects.any((o) => o.rect.contains(point))) {
       _newText(point);
+    }
+  }
+
+  Future<void> _editEquation(PageObject object) async {
+    final store = widget.pdf?.store;
+    if (store == null || c.locked) return;
+    final originalPage = page;
+    final result = await editEquation(context,
+        source: object.text, paper: Color(originalPage.paperColor), ink: Color(object.color));
+    if (!mounted || result == null || c.locked || result.source == object.text) return;
+    try {
+      final asset = await store.putBlob(result.png);
+      if (!mounted || c.locked ||
+          c.data.documents[widget.documentId]?.pages.contains(originalPage) != true ||
+          !originalPage.objects.contains(object)) return;
+      final scale = math.min(1.0, math.min(
+          originalPage.width * .95 / result.size.width,
+          originalPage.height * .95 / result.size.height));
+      final width = result.size.width * scale;
+      final height = result.size.height * scale;
+      c.mutatePage((_) {
+        object
+          ..text = result.source
+          ..asset = asset
+          ..width = width
+          ..height = height
+          ..x = object.x.clamp(0.0, originalPage.width - width).toDouble()
+          ..y = object.y.clamp(0.0, originalPage.height - height).toDouble();
+      }, documentId: widget.documentId, pageId: widget.pageId);
+    } catch (_) {
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('수식을 저장하지 못했어요. 다시 시도해 주세요.')),
+      );
     }
   }
 
@@ -673,6 +709,8 @@ class _PageSurfaceState extends State<PageSurface> with TickerProviderStateMixin
           await _shapeProperties(object);
         } else if (object.kind == 'text' || object.kind == 'memo') {
           await _editText(object);
+        } else if (object.kind == 'equation') {
+          await _editEquation(object);
         } else if (object.kind == 'image') {
           _cropImage(object);
         }
@@ -712,6 +750,10 @@ class _PageSurfaceState extends State<PageSurface> with TickerProviderStateMixin
         if(o.kind=='text')ListTile(leading:const Icon(Icons.font_download_outlined),title:const Text('글자 설정'),onTap:(){Navigator.pop(ctx);_textSettings(o);}),
         if(o.kind=='text')ListTile(leading:const Icon(Icons.edit),title:const Text('텍스트 편집'),onTap:()async{Navigator.pop(ctx);final text=await askText(context,'글자',value:o.text,label:'내용',multiline:true);
           if(text!=null){c.checkpoint(widget.documentId);o.text=text;c.changed();}}),
+        if (o.kind == 'equation') ListTile(
+          leading: const Icon(Icons.functions), title: const Text('수식 편집'),
+          onTap: () { Navigator.pop(ctx); _editEquation(o); },
+        ),
         if(o.kind=='image')ListTile(leading:const Icon(Icons.picture_in_picture_alt),title:const Text('그림 띄우기'),onTap:(){if(o.asset!=null)c.data.figures.add(FigureWindow(assets:[o.asset!]));c.changed();Navigator.pop(ctx);}),
         if(o.kind=='image')ListTile(leading:const Icon(Icons.crop),title:const Text('자르기'),onTap:(){Navigator.pop(ctx);_cropImage(o);}),
       ],

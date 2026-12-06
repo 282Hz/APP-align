@@ -230,7 +230,7 @@ class TransferService {
       for (final o in p.objects) {
         if (nativeText[p.id]?.contains(o) == true) continue;
         int? ap;
-        if (o.kind == 'image' && o.asset != null ||
+        if (o.hasRasterAppearance ||
             o.kind == 'text' || o.kind == 'memo' ||
             o.kind == 'shape' && (o.rotation.abs() >= .001 || o.customShape)) {
           final png = await renderObject(o);
@@ -265,7 +265,7 @@ class TransferService {
     final canvas = Canvas(recorder);
     final scale=math.min(2.0,math.min(4096/math.max(object.width,object.height),math.sqrt(8000000/(object.width*object.height))));
     canvas.scale(scale);
-    if (object.kind == 'image' && object.asset != null) {
+    if (object.hasRasterAppearance) {
       final image = await pdfs.decode(
         await pdfs.asset(object.asset!).readAsBytes(),
       );
@@ -358,7 +358,7 @@ class TransferService {
       InkPainter(p, clean).paint(canvas, Size(p.width, p.height));
       clean.dispose();
       for (final object in p.objects.where(
-        (o) => o.kind == 'image' && o.asset != null,
+        (o) => o.hasRasterAppearance,
       )) {
         final image = await pdfs.decode(
           await pdfs.asset(object.asset!).readAsBytes(),
