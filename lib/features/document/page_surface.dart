@@ -153,6 +153,7 @@ class _PageSurfaceState extends State<PageSurface> with TickerProviderStateMixin
                 fontFamily: c.settings['fontFamily'] as String? ?? editing.fontFamily,
                 color: Color(c.settings['textColor'] as int? ?? editing.color),
                 fontSize: number(c.settings['textSize'], editing.fontSize) * scale,
+                height: number(c.settings['textLineHeight'], editing.lineHeight),
                 fontWeight: (c.settings['textBold'] as bool? ?? editing.bold) ? FontWeight.bold : FontWeight.normal,
                 fontStyle: (c.settings['textItalic'] as bool? ?? editing.italic) ? FontStyle.italic : FontStyle.normal,
                 decoration: TextDecoration.combine([
@@ -730,6 +731,7 @@ class _PageSurfaceState extends State<PageSurface> with TickerProviderStateMixin
       object
         ..text = value
         ..fontSize = number(c.settings['textSize'], object.fontSize)
+        ..lineHeight = number(c.settings['textLineHeight'], object.lineHeight)
         ..fontFamily = c.settings['fontFamily'] as String? ?? object.fontFamily
         ..color = c.settings['textColor'] as int? ?? object.color
         ..align = c.settings['textAlign'] as String? ?? object.align
@@ -1152,7 +1154,7 @@ class InkPainter extends CustomPainter {
         path..moveTo(from.dx, from.dy)..lineTo(to.dx, to.dy);
         if (object.shape == 'arrow') {
           final angle = math.atan2(to.dy - from.dy, to.dx - from.dx);
-          final size = math.min(14.0, (to - from).distance * .35);
+          final size = math.min(6 + object.lineWidth * 2.5, (to - from).distance * .35);
           for (final wing in [-.5, .5]) {
             final tip = to - Offset(math.cos(angle + wing), math.sin(angle + wing)) * size;
             path..moveTo(tip.dx, tip.dy)..lineTo(to.dx, to.dy);

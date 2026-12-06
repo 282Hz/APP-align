@@ -84,6 +84,7 @@ class _WorkspaceScreenState extends State<WorkspaceScreen> with WidgetsBindingOb
             _toggleSearch();
           }
         } else if (immersive || presenting) {
+          if (presenting) c.state('laser', false);
           setState(() { immersive = false; presenting = false; });
         } else if (newTabReturn != null) {
           _cancelNewTab();
@@ -247,8 +248,8 @@ class _WorkspaceScreenState extends State<WorkspaceScreen> with WidgetsBindingOb
       folders.insert(0, node);
       id = node.parentId;
     }
-    return SingleChildScrollView(scrollDirection: Axis.horizontal, reverse: true,
-      child: Row(mainAxisSize: MainAxisSize.min, children: [
+    return Align(alignment: Alignment.centerLeft, child: SingleChildScrollView(
+      scrollDirection: Axis.horizontal, reverse: true, child: Row(mainAxisSize: MainAxisSize.min, children: [
         InkWell(onTap: () => _openFolders(root: true), child: Text('전체', style: style)),
         for (final (index, folder) in folders.indexed) ...[
           const Icon(Icons.chevron_right, size: 14),
@@ -257,7 +258,7 @@ class _WorkspaceScreenState extends State<WorkspaceScreen> with WidgetsBindingOb
               fontWeight: index == folders.length - 1 ? FontWeight.w700 : FontWeight.w400))),
         ],
       ]),
-    );
+    ));
   }
 
   void _openFolders({bool root = false}) {
@@ -328,6 +329,7 @@ class _WorkspaceScreenState extends State<WorkspaceScreen> with WidgetsBindingOb
                 builder: (context, candidates, _) => LongPressDraggable<String>(
                   delay: Duration(milliseconds: Theme.of(context).platform == TargetPlatform.windows ? 0 : 400),
                   data: id,
+                  dragAnchorStrategy: pointerDragAnchorStrategy,
                   feedback: Material(color: alignGold, borderRadius: BorderRadius.circular(8),
                     child: Padding(padding: const EdgeInsets.all(12), child: Text(c.data.documents[id]!.title))),
                   child: frame(InkWell(
@@ -466,6 +468,8 @@ class _WorkspaceScreenState extends State<WorkspaceScreen> with WidgetsBindingOb
 
   Widget _slideToolStrip(Widget child, {required bool side}) => AnimatedSwitcher(
     duration: const Duration(milliseconds: 175),
+    layoutBuilder: (current, previous) => Stack(alignment: side ? Alignment.topCenter : Alignment.center,
+      children: [...previous, ?current]),
     transitionBuilder: (child, animation) {
       final offset = _slideForward ? .20 : -.20;
       return ClipRect(child: SlideTransition(
@@ -500,7 +504,7 @@ class _WorkspaceScreenState extends State<WorkspaceScreen> with WidgetsBindingOb
       _miniButton('불러오기', Icons.file_open_outlined, size, _import),
     ] : [
       _miniButton('폴더 관리', Icons.grid_view, size, () => _showPanel('manage')),
-      _miniButton('정렬', Icons.sort, size, () => _showPanel('manage')),
+      Builder(builder: (context) => _miniButton('정렬', Icons.sort, size, () => _folderSort(context))),
     ];
     final special = folders ? const SizedBox.shrink() : _specialTabs(side);
     final scheme = Theme.of(context).colorScheme;
@@ -541,6 +545,7 @@ class _WorkspaceScreenState extends State<WorkspaceScreen> with WidgetsBindingOb
                 behavior: const MaterialScrollBehavior().copyWith(scrollbars: false,
                   dragDevices: {PointerDeviceKind.touch, PointerDeviceKind.mouse, PointerDeviceKind.trackpad}),
                 child: _HorizontalToolStrip(
+                  key: ValueKey(('horizontal-tools', folders, group)),
                   storageKey: PageStorageKey(('sub-tools', group)),
                   contentWidth: _layout.cell * secondary.length,
                   onEdge: (direction) => _browseGroup(direction, folders),
@@ -550,10 +555,26 @@ class _WorkspaceScreenState extends State<WorkspaceScreen> with WidgetsBindingOb
             SizedBox(height: _layout.gap),
           ],
           surface('primary-dock', Row(key: const ValueKey('main-tools'),
-            children: [for (final button in primary) Expanded(child: button)])),
+            children: [for (final button in primary) Expanded(child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 1.5), child: button))])),
         ]));
       }),
     );
+  }
+
+  Future<void> _folderSort(BuildContext buttonContext) async {
+    final box = buttonContext.findRenderObject();
+    if (box is! RenderBox || !box.hasSize) return;
+    final choice = await contextMenu<String>(context,
+      box.localToGlobal(Offset(box.size.width / 2, 0)), const [
+      PopupMenuItem(value: 'free', child: Text('자유')),
+      PopupMenuItem(value: 'name', child: Text('이름순')),
+      PopupMenuItem(value: 'created', child: Text('생성순')),
+      PopupMenuItem(value: 'modified', child: Text('수정순')),
+    ]);
+    if (!mounted || choice == null) return;
+    c.state('sort', choice);
+    _showPanel('manage');
   }
 
   List<Widget> _categoryTools(double size) {
@@ -685,8 +706,9 @@ class _WorkspaceScreenState extends State<WorkspaceScreen> with WidgetsBindingOb
     final favorites = styles.where((preset) => preset.favorite).toList();
     final current = c.currentPreset;
     final recent = {
-      if (styles.isEmpty) current.key: current,
-      for (final preset in styles.where((preset) => !preset.favorite).take(3)) preset.key: preset,
+      if (!styles.any((preset) => preset.favorite && preset.key == current.key)) current.key: current,
+      for (final preset in styles.where((preset) => !preset.favorite && preset.key != current.key)
+          .take(styles.any((preset) => preset.favorite && preset.key == current.key) ? 3 : 2)) preset.key: preset,
     };
     return [
       _miniButton('도구 설정', Icons.tune, _layout.special, () => _showPanel(group.name), floating: true),
@@ -719,7 +741,7 @@ class _WorkspaceScreenState extends State<WorkspaceScreen> with WidgetsBindingOb
         icon: Icon(preset.favorite ? Icons.star : Icons.star_border, size: 21,
           color: preset.favorite ? alignGold : scheme.onSurfaceVariant),
         onPressed: () async {
-          if (preset.favorite && !await confirmDelete(context, '즐겨찾기를 해제할까요?')) return;
+          if (preset.favorite && !await confirmDelete(context, '즐겨찾기를 해제할까요?', title: '즐겨찾기', action: '해제')) return;
           if (mounted) c.favorite(preset);
         },
       ),
@@ -761,15 +783,17 @@ class _WorkspaceScreenState extends State<WorkspaceScreen> with WidgetsBindingOb
   }) {
     final scheme = Theme.of(context).colorScheme;
     final color = onTap == null ? scheme.onSurface.withValues(alpha: .38) : tint ?? (selected ? scheme.primary : scheme.onSurface);
-    final radius = BorderRadius.circular(floating ? size / 2 : 8);
+    final radius = BorderRadius.circular(floating ? size / 2 : 7);
     return Tooltip(message: label, excludeFromSemantics: true, child: Semantics(
       button: true, selected: selected, label: label,
       child: Material(
-        color: selected && !floating && !underline ? alignGold.withValues(alpha: c.dark ? .20 : .22)
+        color: selected && !underline ? (c.dark ? const Color(0xff464239) : const Color(0xffe8e1d1))
             : floating ? scheme.surface : Colors.transparent,
         shape: RoundedRectangleBorder(borderRadius: radius,
-          side: floating ? BorderSide(color: selected ? alignGold : scheme.outlineVariant) : BorderSide.none),
-        child: InkWell(borderRadius: radius, onTap: onTap, onDoubleTap: onDoubleTap, onLongPress: onLongPress,
+          side: floating || fillWidth || selected
+            ? BorderSide(color: selected ? alignGold : scheme.outlineVariant) : BorderSide.none),
+        child: _ToolPressFeedback(radius: radius, border: scheme.primary,
+          onTap: onTap, onDoubleTap: onDoubleTap, onLongPress: onLongPress,
           child: SizedBox(width: fillWidth ? double.infinity : size, height: size, child: ExcludeSemantics(child: Column(
             mainAxisAlignment: MainAxisAlignment.center, children: [
               if (icon != null) Icon(icon, size: math.min(_layout.icon, size * .46), color: color),
@@ -804,7 +828,11 @@ class _WorkspaceScreenState extends State<WorkspaceScreen> with WidgetsBindingOb
 
   Widget _panelContents(String name, Size viewport) {
     if (name == 'manage' || name == 'script') {
-      return SizedBox(height: pagesExpanded ? viewport.height - 52 : math.min(viewport.height * .78, _layout.tablet ? 660 : 480), child: BPanel(
+      final maximum = math.min(viewport.height * .78, _layout.tablet ? 660.0 : 480.0);
+      final pages = c.active?.pages.length ?? 0;
+      final compact = name == 'manage' && c.inDocuments && pages <= 3;
+      return SizedBox(height: pagesExpanded ? viewport.height - 52 : compact ? math.min(maximum, 355.0) : maximum,
+        child: BPanel(
         key: ValueKey((name, c.activeId)), controller: c, pdf: widget.pdf,
         showScript: name == 'script', expanded: pagesExpanded,
         onResize: name != 'manage' || !c.inDocuments ? null : () => setState(() => pagesExpanded = !pagesExpanded),
@@ -819,7 +847,32 @@ class _WorkspaceScreenState extends State<WorkspaceScreen> with WidgetsBindingOb
           value: c.settings['includePartialSelection'] != false,
           onChanged: (value) => c.setting('includePartialSelection', value)));
     }
-    if (name == 'text-style') return _details('글자 설정', Column(children: [
+    if (name == 'text-style') return _textStylePanel();
+    if (name == 'grid') return _gridPanel();
+    if (name == 'laser') return _laserPanel();
+    if (name == 'export') return _exportPanel();
+    return _toolPanel(name);
+  }
+
+  Widget _textStylePanel() {
+    final family = c.settings['fontFamily'] as String? ?? '';
+    final families = <String, String>{
+      '': '시스템 기본',
+      if (family.isNotEmpty) family: family,
+      if (Theme.of(context).platform == TargetPlatform.windows) ...{
+        'Malgun Gothic': '고딕', 'Batang': '명조', 'Consolas': '고정 폭',
+      } else ...{
+        'sans-serif': '고딕', 'serif': '명조', 'monospace': '고정 폭',
+      },
+    };
+    return _details('글자 설정', Column(children: [
+      DropdownButtonFormField<String>(initialValue: family, isExpanded: true,
+        decoration: const InputDecoration(labelText: '글꼴'),
+        items: [for (final entry in families.entries)
+          DropdownMenuItem(value: entry.key,
+            child: Text('${entry.value} · Aa 한글',
+              style: TextStyle(fontFamily: entry.key.isEmpty ? null : entry.key)))],
+        onChanged: (value) => c.setting('fontFamily', value?.isEmpty == true ? null : value)),
       _slider('크기', number(c.settings['textSize'], 18), 8, 72,
         (value) => c.setting('textSize', value), unit: 'pt'),
       _swatches(_inkColors, c.settings['textColor'] as int? ?? c.color,
@@ -827,11 +880,10 @@ class _WorkspaceScreenState extends State<WorkspaceScreen> with WidgetsBindingOb
       _segments('정렬', c.settings['textAlign'] as String? ?? 'left',
         const [('left', '왼쪽'), ('center', '가운데'), ('right', '오른쪽')],
         (value) => c.setting('textAlign', value)),
+      _segments('줄 간격', number(c.settings['textLineHeight'], 1.35),
+        const [(1.15, '좁게'), (1.35, '보통'), (1.6, '넓게')],
+        (value) => c.setting('textLineHeight', value)),
     ]));
-    if (name == 'grid') return _gridPanel();
-    if (name == 'laser') return _laserPanel();
-    if (name == 'export') return _exportPanel();
-    return _toolPanel(name);
   }
 
   Widget _gridPanel() {
@@ -984,8 +1036,9 @@ class _WorkspaceScreenState extends State<WorkspaceScreen> with WidgetsBindingOb
                 ? Color(c.settings['shapeFillColor'] as int? ?? c.color).withValues(alpha: .22).toARGB32() : null),
         ))),
         if (!eraser) _slider(shape ? '선 두께' : '굵기', c.width, 1, shape ? 8 : 40, (value) => c.setting('width', value), unit: 'pt'),
-        if (highlight) _slider('투명도', number(c.settings['highlightOpacity'], .4) * 100,
-          0, 100, (value) => c.setting('highlightOpacity', value / 100), unit: '%'),
+        if (highlight) _slider('투명도', (1 - number(c.settings['highlightOpacity'], .4)) * 100,
+          0, 100, (value) => c.setting('highlightOpacity', 1 - value / 100),
+          unit: '%', opacityColor: Color(c.color)),
         if (pen || highlight)
           _swatches(highlight ? _highlightColors : _inkColors, c.color, (value) => c.setting('color', value)),
         if (pen) ...[
@@ -1035,10 +1088,18 @@ class _WorkspaceScreenState extends State<WorkspaceScreen> with WidgetsBindingOb
   );
 
   Widget _slider(String label, double value, double min, double max, ValueChanged<double> change,
-      {required String unit}) => Row(children: [
+      {required String unit, Color? opacityColor}) => Row(children: [
     SizedBox(width: 48, child: Text(label, style: Theme.of(context).textTheme.bodySmall)),
-    Expanded(child: Slider(value: value.clamp(min, max), min: min, max: max,
-      divisions: (max - min).round(), onChanged: change)),
+    Expanded(child: Stack(alignment: Alignment.center, children: [
+      if (opacityColor != null)
+        Positioned(left: 22, right: 22, height: 9, child: CustomPaint(painter: _OpacityTrack(opacityColor))),
+      SliderTheme(
+        data: opacityColor == null ? SliderTheme.of(context) : SliderTheme.of(context).copyWith(
+          activeTrackColor: Colors.transparent, inactiveTrackColor: Colors.transparent),
+        child: Slider(value: value.clamp(min, max), min: min, max: max,
+          divisions: (max - min).round(), onChanged: change),
+      ),
+    ])),
     SizedBox(width: 58, child: TextFormField(
       key: ValueKey((label, value)), initialValue: value == value.roundToDouble() ? '${value.round()}' : value.toStringAsFixed(2).replaceFirst(RegExp(r'0$'), ''),
       textAlign: TextAlign.end, style: const TextStyle(fontSize: 12),
@@ -1597,6 +1658,68 @@ class _WorkspaceScreenState extends State<WorkspaceScreen> with WidgetsBindingOb
 }
 
 
+class _ToolPressFeedback extends StatefulWidget {
+  const _ToolPressFeedback({required this.radius, required this.border, required this.child,
+    this.onTap, this.onDoubleTap, this.onLongPress});
+
+  final BorderRadius radius;
+  final Color border;
+  final Widget child;
+  final VoidCallback? onTap, onDoubleTap, onLongPress;
+
+  @override
+  State<_ToolPressFeedback> createState() => _ToolPressFeedbackState();
+}
+
+class _ToolPressFeedbackState extends State<_ToolPressFeedback> {
+  bool _pressed = false;
+
+  @override
+  Widget build(BuildContext context) => InkWell(
+    borderRadius: widget.radius,
+    onTap: widget.onTap, onDoubleTap: widget.onDoubleTap, onLongPress: widget.onLongPress,
+    onHighlightChanged: (pressed) => setState(() => _pressed = pressed),
+    splashFactory: NoSplash.splashFactory,
+    highlightColor: Colors.transparent,
+    child: Stack(children: [
+      widget.child,
+      Positioned.fill(child: IgnorePointer(child: AnimatedOpacity(
+        duration: Duration(milliseconds: _pressed ? 40 : 160),
+        opacity: _pressed ? 1 : 0,
+        child: DecoratedBox(decoration: BoxDecoration(
+          borderRadius: widget.radius, border: Border.all(color: widget.border, width: 1.5),
+        )),
+      ))),
+    ]),
+  );
+}
+
+class _OpacityTrack extends CustomPainter {
+  const _OpacityTrack(this.color);
+  final Color color;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final rect = Offset.zero & size;
+    canvas.save();
+    canvas.clipRRect(RRect.fromRectAndRadius(rect, const Radius.circular(4)));
+    canvas.drawRect(rect, Paint()..color = Colors.white);
+    final gray = Paint()..color = const Color(0xffbfc4c8);
+    for (var column = 0; column * 4 < size.width; column++) {
+      for (var row = 0; row * 4 < size.height; row++) {
+        if ((column + row).isOdd) canvas.drawRect(Rect.fromLTWH(column * 4.0, row * 4.0, 4, 4), gray);
+      }
+    }
+    canvas.drawRect(rect, Paint()..shader = LinearGradient(colors: [
+      color.withValues(alpha: 1), color.withValues(alpha: 0),
+    ]).createShader(rect));
+    canvas.restore();
+  }
+
+  @override
+  bool shouldRepaint(_OpacityTrack oldDelegate) => oldDelegate.color != color;
+}
+
 class _HorizontalToolStrip extends StatefulWidget {
   const _HorizontalToolStrip({super.key, required this.storageKey, required this.contentWidth,
     required this.children, required this.onEdge, this.axis = Axis.horizontal});
@@ -1653,7 +1776,7 @@ class _HorizontalToolStripState extends State<_HorizontalToolStrip> {
       child,
       Positioned.fill(child: IgnorePointer(child: ListenableBuilder(listenable: scroll,
         builder: (context, _) {
-          final before = scroll.hasClients ? scroll.offset : 0.0;
+          final before = scroll.positions.length == 1 ? scroll.position.pixels : 0.0;
           final after = widget.contentWidth - viewport - before;
           return Row(mainAxisAlignment: MainAxisAlignment.spaceBetween,
             crossAxisAlignment: CrossAxisAlignment.stretch,

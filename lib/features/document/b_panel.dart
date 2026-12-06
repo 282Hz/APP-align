@@ -8,6 +8,7 @@ import '../../services/pdf_service.dart';
 import '../../services/workspace_controller.dart';
 import '../../widgets/panels.dart';
 import '../../widgets/workspace_layout.dart';
+import '../mindmap/mindmap_view.dart';
 import 'page_surface.dart';
 
 class BPanel extends StatefulWidget {
@@ -197,10 +198,11 @@ class _BPanelState extends State<BPanel> {
 
   Widget _pageAction(String label, IconData icon, VoidCallback? onTap) => InkWell(
     onTap: onTap, borderRadius: BorderRadius.circular(6),
-    child: SizedBox(width: 50, height: 45, child: Column(
+    child: SizedBox(width: WorkspaceLayout(MediaQuery.sizeOf(context)).hit + 4,
+      height: WorkspaceLayout(MediaQuery.sizeOf(context)).hit, child: Column(
       mainAxisAlignment: MainAxisAlignment.center, children: [
-        Icon(icon, size: 18, color: onTap == null ? Theme.of(context).disabledColor : null),
-        Text(label, style: const TextStyle(fontSize: 10)),
+        Icon(icon, size: WorkspaceLayout(MediaQuery.sizeOf(context)).headerIcon, color: onTap == null ? Theme.of(context).disabledColor : null),
+        Text(label, style: TextStyle(fontSize: WorkspaceLayout(MediaQuery.sizeOf(context)).tablet ? 13 : 11)),
       ],
     )),
   );
@@ -211,8 +213,6 @@ class _BPanelState extends State<BPanel> {
         onTap: () => Navigator.pop(context, 'page')),
       ListTile(leading: const Icon(Icons.picture_as_pdf_outlined), title: const Text('PDF 삽입 · 병합'),
         onTap: () => Navigator.pop(context, 'pdf')),
-      ListTile(leading: const Icon(Icons.description_outlined), title: const Text('용지 설정'),
-        onTap: () => Navigator.pop(context, 'paper')),
     ]));
     if (!mounted || c.locked) return;
     if (action == 'page') widget.onNewPage();
@@ -379,7 +379,9 @@ class _BPanelState extends State<BPanel> {
         return DragTarget<List<String>>(
           onWillAcceptWithDetails: (_) => !c.locked,
           onAcceptWithDetails: (d) => c.reorderPages(d.data, index),
-          builder: (context, candidates, rejected) => Container(
+          builder: (context, candidates, rejected) => AnimatedContainer(
+            duration: const Duration(milliseconds: 140),
+            padding: EdgeInsets.only(top: candidates.isEmpty ? 0 : 10),
             decoration: BoxDecoration(
               border: candidates.isEmpty
                   ? null
@@ -420,9 +422,18 @@ class _BPanelState extends State<BPanel> {
     void open(WorkspaceNode n) {
       if (n.isFolder)
         c.focusFolder(n.id);
-      else
+      else {
+        widget.onClose();
         c.openDocument(n.documentId!);
+      }
     }
+
+    Widget nodeIcon(WorkspaceNode node, double size) => SizedBox.square(
+      dimension: size,
+      child: CustomPaint(painter: NodePainter(node.isFolder ? '' :
+        (c.data.documents[node.documentId]?.metadata['originalFormat'] as String? ?? 'NOTE'),
+        folderColor: node.folderColorArgb, emoji: node.emoji, dark: c.dark)),
+    );
 
     if (sort == 'free' && level > 0 && nodes.isNotEmpty) {
       final minX = nodes.map((n) => n.x).reduce(math.min) - 70,
@@ -452,13 +463,7 @@ class _BPanelState extends State<BPanel> {
                       width: 90,
                       child: Column(
                         children: [
-                          Icon(
-                            n.isFolder
-                                ? Icons.folder
-                                : Icons.description_outlined,
-                            color: Color(n.color),
-                            size: 44,
-                          ),
+                          nodeIcon(n, 58),
                           Text(
                             n.name,
                             maxLines: 2,
@@ -482,23 +487,11 @@ class _BPanelState extends State<BPanel> {
           for (final n in nodes)
             ListTile(
               contentPadding: const EdgeInsets.symmetric(horizontal: 10),
-              leading: level > 0
-                  ? Icon(
-                      n.isFolder
-                          ? Icons.folder_outlined
-                          : Icons.description_outlined,
-                      color: Color(n.color),
-                    )
-                  : null,
+              leading: level > 0 ? nodeIcon(n, 46) : null,
               title: level == 0
                   ? Column(
                       children: [
-                        Icon(
-                          n.isFolder
-                              ? Icons.folder_outlined
-                              : Icons.description_outlined,
-                          color: Color(n.color),
-                        ),
+                        nodeIcon(n, 44),
                         Text(
                           n.name,
                           maxLines: 2,
@@ -512,9 +505,9 @@ class _BPanelState extends State<BPanel> {
             ),
         ],
       );
-    return GridView.count(
-      crossAxisCount: view == 'large' ? 2 : 3,
-      childAspectRatio: .85,
+    return GridView.extent(
+      maxCrossAxisExtent: view == 'large' ? 220 : 150,
+      childAspectRatio: .92,
       children: [
         for (final n in nodes)
           InkWell(
@@ -522,13 +515,7 @@ class _BPanelState extends State<BPanel> {
             child: Column(
               mainAxisAlignment: MainAxisAlignment.center,
               children: [
-                Icon(
-                  n.isFolder
-                      ? Icons.folder_outlined
-                      : Icons.description_outlined,
-                  color: Color(n.color),
-                  size: view == 'large' ? 48 : 32,
-                ),
+                nodeIcon(n, view == 'large' ? 70 : 54),
                 Text(
                   n.name,
                   maxLines: 2,

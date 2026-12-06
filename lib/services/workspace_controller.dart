@@ -163,7 +163,7 @@ class WorkspaceController extends ChangeNotifier {
     final preset = currentPreset;
     if (!_presetKeys.containsKey(toolGroup(preset.tool))) return;
     final styles = presets;
-    if (styles.any((item) => item.favorite && item.key == preset.key)) return;
+    if (styles.any((item) => item.favorite && item.key == preset.key)) { changed(); return; }
     styles.removeWhere((item) => item.key == preset.key);
     _savePresets([preset, ...styles]);
   }

@@ -125,9 +125,9 @@ class MindmapViewState extends State<MindmapView> with SingleTickerProviderState
         chain.add(next);
         next = nodes[next.parentId];
       }
-      var size = next == null ? 100.0 : sizes[next.id] ?? 100.0;
+      var size = next == null ? 125.0 : sizes[next.id] ?? 100.0;
       for (final item in chain.reversed) {
-        size = math.max(49.0, size * .83);
+        size = math.max(49.0, size * .80);
         sizes[item.id] = size;
       }
     }
@@ -172,8 +172,9 @@ class MindmapViewState extends State<MindmapView> with SingleTickerProviderState
       if (parent == null) continue;
       final delta = node.position - parent.position;
       final previous = edgeAxes[node.id];
-      if (previous == null || (delta.dx.abs() - delta.dy.abs()).abs() > 5) {
-        edgeAxes[node.id] = delta.dx.abs() >= delta.dy.abs();
+      final angle = math.atan2(delta.dy.abs(), delta.dx.abs());
+      if (previous == null || (angle - math.pi / 4).abs() > math.pi / 60) {
+        edgeAxes[node.id] = angle <= math.pi / 4;
       }
     }
     final a = transform.toScene(Offset.zero);
@@ -184,7 +185,7 @@ class MindmapViewState extends State<MindmapView> with SingleTickerProviderState
         minScale:.12,maxScale:4,interactionEndFrictionCoefficient:.00002,
         onInteractionUpdate:(_)=>setState((){}),onInteractionStart:(_){camera.stop();if(!free)c.state('freeExplore',true);},onInteractionEnd:(_)=>saveCamera(),
         child:SizedBox(width:12000,height:12000,child:Stack(clipBehavior:Clip.none,children:[
-          Positioned.fill(child:CustomPaint(painter:ConnectionPainter(visible, selected, sizes, Map.of(edgeAxes)))),
+          Positioned.fill(child:CustomPaint(painter:ConnectionPainter(visible, selected, sizes, Map.of(edgeAxes), dark: c.dark))),
           for (final node in visible.where((node) => visibleRect.contains(node.position)))
             Positioned(key: ValueKey(node.id), left: node.x - sizes[node.id]! / 2, top: node.y - sizes[node.id]! / 2,
               child: _MapNode(node: node, size: sizes[node.id]!, selected: node.id == selected,
@@ -354,7 +355,7 @@ class NodePainter extends CustomPainter {
         ..lineTo(w * .81, h * .28)..lineTo(w * .81, h * .90)
         ..lineTo(w * .19, h * .90)..close();
     }
-    return Path()..moveTo(w * .06, h * .30)..quadraticBezierTo(w * .06, h * .23, w * .16, h * .23)
+    return Path()..moveTo(w * .06, h * .30)..quadraticBezierTo(w * .06, h * .26, w * .16, h * .26)
       ..lineTo(w * .43, h * .23)..lineTo(w * .55, h * .35)..lineTo(w * .86, h * .35)
       ..quadraticBezierTo(w * .94, h * .35, w * .94, h * .42)..lineTo(w * .94, h * .80)
       ..quadraticBezierTo(w * .94, h * .87, w * .84, h * .87)..lineTo(w * .16, h * .87)
@@ -413,7 +414,7 @@ class NodePainter extends CustomPainter {
 }
 
 class ConnectionPainter extends CustomPainter {
-  ConnectionPainter(this.nodes, this.selected, this.sizes, this.axes)
+  ConnectionPainter(this.nodes, this.selected, this.sizes, this.axes, {this.dark = false})
       : signature = Object.hashAll(nodes.map((node) => Object.hash(node.id,
           node.parentId, node.x, node.y, sizes[node.id], axes[node.id])));
 
@@ -422,6 +423,7 @@ class ConnectionPainter extends CustomPainter {
   final Map<String, double> sizes;
   final Map<String, bool> axes;
   final int signature;
+  final bool dark;
 
   @override
   void paint(Canvas canvas, Size size) {
@@ -451,8 +453,9 @@ class ConnectionPainter extends CustomPainter {
           ..lineTo(c.dx, c.dy)..quadraticBezierTo(middle.dx, middle.dy, d.dx, d.dy);
       }
       path.lineTo(end.dx, end.dy);
-      canvas.drawPath(path, Paint()..color = const Color(0xffa09685)
-        .withValues(alpha: parent.id == selected || node.id == selected ? .95 : .68)
+      final emphasized = parent.id == selected || node.id == selected;
+      canvas.drawPath(path, Paint()..color = emphasized ? alignGold
+        : Color(dark ? 0xff727c86 : 0xff9aa4ad)
         ..style = PaintingStyle.stroke..strokeWidth = 1.35);
     }
   }
@@ -469,5 +472,5 @@ class ConnectionPainter extends CustomPainter {
   }
 
   @override
-  bool shouldRepaint(covariant ConnectionPainter old) => old.signature != signature || old.selected != selected;
+  bool shouldRepaint(covariant ConnectionPainter old) => old.signature != signature || old.selected != selected || old.dark != dark;
 }

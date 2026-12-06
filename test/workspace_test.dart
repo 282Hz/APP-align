@@ -333,6 +333,13 @@ void main() {
     await tester.pumpAndSettle();
     await captureReview(tester, 'folder-create');
     await tester.tap(find.byTooltip('이모지 선택'));
+    await tester.pump(const Duration(milliseconds: 300));
+    final deadline = DateTime.now().add(const Duration(seconds: 8));
+    while (find.byKey(const Key('emoji-grid')).evaluate().isEmpty && DateTime.now().isBefore(deadline)) {
+      await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 18)));
+      await tester.pump(const Duration(milliseconds: 20));
+    }
+    expect(find.byKey(const Key('emoji-grid')), findsOneWidget);
     await tester.pumpAndSettle();
     await captureReview(tester, 'folder-emoji');
     await tester.enterText(find.byType(TextField).last, '현미경');
@@ -428,6 +435,66 @@ void main() {
       expect(tester.takeException(), isNull);
     });
   }
+
+  testWidgets('inline text uses the same dock and commits its style', (tester) async {
+    final c = fixture(documents: true);
+    addTearDown(c.dispose);
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    await mount(tester, c, const Size(390, 844));
+    await tester.tap(find.byTooltip('글자'));
+    await tester.pumpAndSettle();
+    final viewport = tester.getRect(find.byKey(const ValueKey('document-viewport')));
+    await tester.tapAt(Offset(viewport.center.dx, viewport.top + 220));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextField), '새 본문');
+    await tester.tap(find.byTooltip('굵게'));
+    await tester.pumpAndSettle();
+    await captureReview(tester, 'phone-inline-text');
+    expect(find.byType(TextField), findsOneWidget);
+    FocusManager.instance.primaryFocus?.unfocus();
+    await tester.pumpAndSettle();
+    expect(c.page!.objects.where((object) => object.text == '새 본문').single.bold, isTrue);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('system back preserves open files before requesting exit', (tester) async {
+    final c = fixture(documents: true);
+    addTearDown(c.dispose);
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    await mount(tester, c, const Size(390, 844));
+    final tabs = List<String>.of(c.tabs);
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+    expect(c.inDocuments, isFalse);
+    expect(c.tabs, tabs);
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+    expect(find.text('앱을 종료할까요?'), findsOneWidget);
+    await captureReview(tester, 'phone-exit-confirm');
+    await tester.tap(find.text('취소'));
+    await tester.pumpAndSettle();
+    expect(c.tabs, tabs);
+  });
+
+  testWidgets('swiping past the last tool browses without switching ink mode', (tester) async {
+    final c = fixture(documents: true);
+    addTearDown(c.dispose);
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    await mount(tester, c, const Size(390, 844));
+    await tester.tap(find.byTooltip('필기'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('펜'));
+    await tester.pumpAndSettle();
+    final heldTool = c.tool;
+    await tester.drag(find.byKey(const ValueKey('secondary-dock')), const Offset(-136, 0));
+    await tester.pumpAndSettle();
+    expect(find.byTooltip('수식').hitTestable(), findsOneWidget);
+    expect(c.tool, heldTool);
+    expect(tester.takeException(), isNull);
+  });
 
   testWidgets('tool settings, paper and export panels use the portrait workspace', (tester) async {
     final c = fixture(documents: true);

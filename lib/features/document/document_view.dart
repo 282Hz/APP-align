@@ -89,7 +89,7 @@ class DocumentViewState extends State<DocumentView> {
   }
 
   void _scroll() {
-    if (!scroll.hasClients) return;
+    if (scroll.positions.length != 1) return;
     final offset = scroll.offset;
     widget.onScroll?.call(offset - _previous);
     _previous = offset;
@@ -149,7 +149,7 @@ class DocumentViewState extends State<DocumentView> {
     if (!widget.readOnly && _requested != index) {
       _requested = index;
       WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (scroll.hasClients)
+        if (scroll.positions.length == 1)
           scroll.animateTo(
             pageOffset(index).clamp(0, scroll.position.maxScrollExtent),
             duration: const Duration(milliseconds: 240),
@@ -166,7 +166,7 @@ class DocumentViewState extends State<DocumentView> {
         if (_layoutWidth != renderWidth) {
           final oldWidth = _layoutWidth;
           _layoutWidth = renderWidth;
-          if (oldWidth > 0 && scroll.hasClients) {
+          if (oldWidth > 0 && scroll.positions.length == 1) {
             final current = widget.readOnly ? _referencePage : index;
             final offset = scroll.offset;
             final nextTop = pageOffset(current);
@@ -175,7 +175,7 @@ class DocumentViewState extends State<DocumentView> {
                 current * 24;
             final next = nextTop + (offset - oldTop) * renderWidth / oldWidth;
             WidgetsBinding.instance.addPostFrameCallback((_) {
-              if (scroll.hasClients)
+              if (scroll.positions.length == 1)
                 scroll.jumpTo(next.clamp(0, scroll.position.maxScrollExtent));
             });
           }
@@ -189,7 +189,7 @@ class DocumentViewState extends State<DocumentView> {
           final target = doc.pages.indexWhere((p) => p.id == hit['page']);
           if (target >= 0)
             WidgetsBinding.instance.addPostFrameCallback((_) {
-              if (scroll.hasClients)
+              if (scroll.positions.length == 1)
                 scroll.animateTo(
                   (pageOffset(target) +
                           (hit['rect'][1] as num) *
@@ -490,7 +490,7 @@ class DocumentViewState extends State<DocumentView> {
   }
 
   void fitWidth() {
-    if (!scroll.hasClients) return;
+    if (scroll.positions.length != 1) return;
     final scrollOffset = scroll.offset;
     final top = transform.toScene(Offset.zero).dy;
     transform.value = Matrix4.identity();

@@ -35,10 +35,10 @@ Future<String?> askText(BuildContext context,String title,{String value='',Strin
   Future<void>.delayed(const Duration(milliseconds:400),input.dispose);
   return result;
 }
-Future<bool> confirmDelete(BuildContext context,String message) async => await panel<bool>(context,'삭제',(ctx)=>Column(
+Future<bool> confirmDelete(BuildContext context,String message,{String title='삭제',String action='삭제'}) async => await panel<bool>(context,title,(ctx)=>Column(
   crossAxisAlignment:CrossAxisAlignment.stretch,children:[Text(message),const SizedBox(height:20),
   Row(mainAxisAlignment:MainAxisAlignment.end,children:[TextButton(onPressed:()=>Navigator.pop(ctx,false),child:const Text('취소')),
-    FilledButton(onPressed:()=>Navigator.pop(ctx,true),child:const Text('삭제'))])]))??false;
+    FilledButton(onPressed:()=>Navigator.pop(ctx,true),child:Text(action))])]), barrierColor: const Color(0x66000000))??false;
 
 class ToolButton extends StatelessWidget {
   final String label;
