@@ -92,33 +92,36 @@ class _ReferenceWindowState extends State<ReferenceWindow> {
                         data: 'reference:${widget.documentId}',
                         feedback: Material(
                           color: Theme.of(context).colorScheme.surface,
-                          child: Padding(padding: const EdgeInsets.all(8), child: Text(doc.title)),
-                        ),
-                        child: GestureDetector(
-                        behavior: HitTestBehavior.opaque,
-                        onPanUpdate: (event) => setState(
-                          () => location = Offset(
-                            (left + event.delta.dx).clamp(
-                              0.0,
-                              math.max(0.0, available.width - width),
-                            ),
-                            (top + event.delta.dy).clamp(
-                              0.0,
-                              math.max(0.0, available.height - shownHeight),
-                            ),
+                          child: Padding(
+                            padding: const EdgeInsets.all(8),
+                            child: Text(doc.title),
                           ),
                         ),
-                        child: Padding(
-                          padding: const EdgeInsets.only(left: 10),
-                          child: Text(
-                            doc.title,
-                            key: const Key('reference-title'),
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
+                        child: GestureDetector(
+                          behavior: HitTestBehavior.opaque,
+                          onPanUpdate: (event) => setState(
+                            () => location = Offset(
+                              (left + event.delta.dx).clamp(
+                                0.0,
+                                math.max(0.0, available.width - width),
+                              ),
+                              (top + event.delta.dy).clamp(
+                                0.0,
+                                math.max(0.0, available.height - shownHeight),
+                              ),
+                            ),
+                          ),
+                          child: Padding(
+                            padding: const EdgeInsets.only(left: 10),
+                            child: Text(
+                              doc.title,
+                              key: const Key('reference-title'),
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                            ),
                           ),
                         ),
                       ),
-                    ),
                     ),
                     IconButton(
                       tooltip: minimized ? '참고창 복원' : '참고창 최소화',

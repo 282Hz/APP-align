@@ -42,7 +42,7 @@ class PptxService {
       if(source!=null)picture('page$n.png',source,0,0,page.width,page.height);
       for(final o in page.objects) {
         final id=nextId++;ids[o.id]=id;
-        if (renderObject != null && (o.kind == 'memo' || o.kind == 'shape' && o.customShape)) {
+        if (renderObject != null && (o.kind == 'memo' || o.kind == 'shape' && o.customShape || o.kind == 'text' && o.customText)) {
           picture('object-$n-$id.png', await renderObject(o), o.x, o.y, o.width, o.height,
             rotation: o.rotation, objectId: o.id);
           continue;

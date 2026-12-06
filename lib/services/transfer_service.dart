@@ -43,6 +43,7 @@ class TransferService {
     String name,
     Uint8List bytes, {
     bool insert = false,
+    NoteDocument? target,
   }) async {
     final ext = name.split('.').last.toLowerCase();
     if (ext == 'align') {
@@ -93,12 +94,14 @@ class TransferService {
     } else {
       throw FormatException('지원하지 않는 형식: $ext');
     }
-    if (insert && controller.active != null) {
-      if (controller.locked) return null;
-      controller.checkpoint();
-      controller.active!.pages.insertAll(controller.pageIndex() + 1, pages);
-      controller.changed();
-      return controller.active;
+    if (insert) {
+      final document = target ?? controller.active;
+      if (document == null || controller.locked || !identical(controller.data.documents[document.id], document)) return null;
+      controller.checkpoint(document.id);
+      final index = controller.pageIndex(document.id) + 1;
+      document.pages.insertAll(index, pages);
+      controller.setPage(index, document.id);
+      return document;
     }
     final doc=controller.addDocument(name, pages: pages);doc.metadata['originalFormat'] = ext.toUpperCase();
     if (originalText != null) doc.metadata['originalText'] = originalText;
@@ -211,7 +214,7 @@ class TransferService {
     final nativeText = <String, List<PageObject>>{
       if (presentation)
         for (final page in pages.where((p) => p.source == null))
-          page.id: page.objects.where((object) => object.kind == 'text' && object.rotation.abs() < .001 &&
+          page.id: page.objects.where((object) => object.kind == 'text' && !object.customText && object.rotation.abs() < .001 &&
             (object.text.codeUnits.every((code) => code == 10 || code >= 32 && code <= 126) ||
               Platform.isWindows && font != null && object.text.codeUnits.every((code) => code < 127 || code >= 0xac00 && code <= 0xd7a3))).toList(),
     };
@@ -286,7 +289,13 @@ class TransferService {
           style: TextStyle(
             fontSize: object.fontSize,
             color: Color(object.color),
-            height: 1.35,
+            height: object.lineHeight,
+            fontWeight: object.bold ? FontWeight.bold : FontWeight.normal,
+            fontStyle: object.italic ? FontStyle.italic : FontStyle.normal,
+            decoration: TextDecoration.combine([
+              if (object.underline) TextDecoration.underline,
+              if (object.strike) TextDecoration.lineThrough,
+            ]),
             fontFamily: object.fontFamily??controller.settings['fontFamily']??'sans-serif',
             fontFamilyFallback: const ['Malgun Gothic', 'Noto Sans CJK KR'],
           ),

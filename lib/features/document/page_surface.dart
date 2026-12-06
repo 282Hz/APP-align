@@ -39,6 +39,7 @@ class _PageSurfaceState extends State<PageSurface> with TickerProviderStateMixin
   int? pointer;
   int? _handlingPointer;
   bool _touchShape = false;
+  int? laserPointer;
   Offset? start,last,textAt;
   List<Offset> guides=[];
   double scale=1;
@@ -54,13 +55,22 @@ class _PageSurfaceState extends State<PageSurface> with TickerProviderStateMixin
   bool heldHighlight = false;
   @override void dispose(){effectAnimation.dispose();laserFade.dispose();live.dispose();laserTimer?.cancel();holdTimer?.cancel();super.dispose();}
   Offset local(Offset p)=>p/scale;
-  bool accepts(PointerEvent e)=>!widget.thumbnail&&!widget.presenting&&!widget.readOnly&&!c.locked&&
-    (e.kind==PointerDeviceKind.stylus||e.kind==PointerDeviceKind.invertedStylus||e.kind==PointerDeviceKind.mouse||c.settings['palmRejection']==false);
+  bool accepts(PointerEvent event) {
+    if (widget.thumbnail || widget.presenting || widget.readOnly || c.locked) return false;
+    final stylus = event.kind == PointerDeviceKind.stylus || event.kind == PointerDeviceKind.invertedStylus;
+    if (event.kind == PointerDeviceKind.mouse) return true;
+    return switch (c.settings['inkInput']) {
+      'pen' => stylus,
+      'touch' => event.kind == PointerDeviceKind.touch,
+      _ => stylus || event.kind == PointerDeviceKind.touch && c.settings['palmRejection'] == false,
+    };
+  }
   @override Widget build(BuildContext context)=>LayoutBuilder(builder:(context,box){
     final p=page;scale=box.maxWidth/p.width;
     final key='${p.source}:${p.sourcePage}:${p.sourceScale}:${p.sourceX}:${p.sourceY}:${(box.maxWidth*MediaQuery.devicePixelRatioOf(context)).round()}';
     if(_sourceKey!=key){_sourceKey=key;_image=widget.pdf?.render(p,width:box.maxWidth*MediaQuery.devicePixelRatioOf(context));_text=null;}
-    return Listener(onPointerDown:_down,onPointerMove:_move,onPointerUp:_up,onPointerCancel:_cancel,
+    return Listener(onPointerDown:_down,onPointerMove:_move,onPointerUp: (event) { if (laserPointer == event.pointer) laserPointer = null; _up(event); },
+      onPointerCancel: (event) { if (laserPointer == event.pointer) laserPointer = null; _cancel(event); },
       child:GestureDetector(behavior:HitTestBehavior.opaque,
         onTapUp: !widget.thumbnail && !widget.readOnly && !widget.presenting
           ? (details) {
@@ -139,7 +149,7 @@ class _PageSurfaceState extends State<PageSurface> with TickerProviderStateMixin
   void _down(PointerDownEvent e) {
     if(widget.thumbnail||widget.readOnly||_handlingPointer==e.pointer)return;
     _touchShape = pointer == null && e.kind == PointerDeviceKind.touch && !accepts(e);
-    if(c.laser){_showLaser(local(e.localPosition));return;}
+    if(c.laser){laserPointer ??= e.pointer; if (laserPointer == e.pointer) _showLaser(local(e.localPosition));return;}
     if(!accepts(e)||c.tool==InkTool.hand)return;
     if(pointer!=null){_cancel(e);return;}
     pointer=e.pointer;start=last=local(e.localPosition);c.activate(widget.documentId);widget.onWriting?.call();
@@ -173,7 +183,7 @@ class _PageSurfaceState extends State<PageSurface> with TickerProviderStateMixin
     return InkPoint(p.dx,p.dy,pressure.clamp(.05,1),e.timeStamp.inMilliseconds,e.tilt);
   }
   void _move(PointerMoveEvent e) {
-    if(c.laser&&!widget.thumbnail&&!widget.readOnly){_showLaser(local(e.localPosition));return;}
+    if(c.laser&&!widget.thumbnail&&!widget.readOnly){if (laserPointer == e.pointer) _showLaser(local(e.localPosition));return;}
     if(pointer!=e.pointer)return;
     final p=local(e.localPosition),delta=p-(last??p);last=p;
     if(erasing){_erase(p);return;}
@@ -346,56 +356,112 @@ class _PageSurfaceState extends State<PageSurface> with TickerProviderStateMixin
 
   Widget _shapeHandles(PageObject object) {
     final rotation = object.rotation;
-    Offset rotated(Offset at) {
-      final delta = at - object.rect.center;
-      return (object.rect.center + Offset(
-        delta.dx * math.cos(rotation) - delta.dy * math.sin(rotation),
-        delta.dx * math.sin(rotation) + delta.dy * math.cos(rotation),
-      )) * scale;
-    }
+    final center = object.rect.center;
+    Offset rotate(Offset delta, double angle) => Offset(
+      delta.dx * math.cos(angle) - delta.dy * math.sin(angle),
+      delta.dx * math.sin(angle) + delta.dy * math.cos(angle),
+    );
+    Offset onScreen(Offset at) => (center + rotate(at - center, rotation)) * scale;
 
-    Widget handle(Offset point, String label, IconData icon, {void Function(DragUpdateDetails)? move, VoidCallback? tap}) {
-      return Positioned(
-        left: (point.dx - 16).clamp(0, math.max(0, page.width * scale - 32)),
-        top: (point.dy - 16).clamp(0, math.max(0, page.height * scale - 32)),
-        width: 32, height: 32,
-        child: Listener(
-          onPointerDown: (event) => _handlingPointer = event.pointer,
-          onPointerUp: (_) => _handlingPointer = null,
-          onPointerCancel: (_) => _handlingPointer = null,
-          child: Tooltip(message: label, child: GestureDetector(
-            behavior: HitTestBehavior.opaque, onTap: tap,
-            onPanStart: move == null ? null : (_) => c.checkpoint(widget.documentId),
-            onPanUpdate: move,
-            onPanEnd: move == null ? null : (_) => c.changed(),
-            onPanCancel: move == null ? null : c.changed,
-            child: Center(child: DecoratedBox(
-              decoration: BoxDecoration(color: alignGold, shape: BoxShape.circle,
-                border: Border.all(color: graphite, width: 1)),
-              child: SizedBox.square(dimension: 19, child: Icon(icon, color: graphite, size: 12)),
-            )),
+    Widget handle(Offset point, String label, IconData icon, {
+      required void Function(DragUpdateDetails) move, bool circle = false,
+    }) => Positioned(
+      left: (point.dx - 16).clamp(0, math.max(0, page.width * scale - 32)),
+      top: (point.dy - 16).clamp(0, math.max(0, page.height * scale - 32)),
+      width: 32, height: 32,
+      child: Listener(
+        onPointerDown: (event) => _handlingPointer = event.pointer,
+        onPointerUp: (_) => _handlingPointer = null,
+        onPointerCancel: (_) => _handlingPointer = null,
+        child: Tooltip(message: label, child: GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          onPanStart: (_) => c.checkpoint(widget.documentId),
+          onPanUpdate: (event) { move(event); live.value++; },
+          onPanEnd: (_) => c.changed(),
+          onPanCancel: c.changed,
+          child: Center(child: DecoratedBox(
+            decoration: BoxDecoration(color: alignGold,
+              shape: circle ? BoxShape.circle : BoxShape.rectangle,
+              borderRadius: circle ? null : BorderRadius.circular(2),
+              border: Border.all(color: graphite)),
+            child: SizedBox.square(dimension: circle ? 15 : 13,
+              child: Icon(icon, color: graphite, size: 10)),
           )),
-        ),
-      );
-    }
+        )),
+      ),
+    );
+
+    final rect = object.rect;
+    final corners = [rect.topLeft, rect.topRight, rect.bottomRight, rect.bottomLeft];
+    final signs = [const Offset(-1, -1), const Offset(1, -1), const Offset(1, 1), const Offset(-1, 1)];
+    final line = object.shape == 'line' || object.shape == 'arrow';
+    final rectangular = object.shape == 'rectangle' || object.shape == 'square';
+    final ellipse = object.shape == 'circle' || object.shape == 'ellipse';
+    final vertices = ellipse ? <Offset>[] : InkPainter.shapeVertices(object);
+    final visualWidth = math.max(27 / scale, object.width / 2);
+    final visualHeight = math.max(27 / scale, object.height / 2);
+    final arc = Offset(0, visualHeight + 39 / scale);
 
     return Stack(clipBehavior: Clip.none, children: [
-      handle(rotated(object.rect.topLeft), '도형 속성', Icons.tune, tap: () => _shapeProperties(object)),
-      handle(rotated(object.rect.bottomRight), '도형 크기', Icons.open_in_full, move: (event) {
-        final delta = event.delta / scale;
-        object.width = (object.width + delta.dx * math.cos(rotation) + delta.dy * math.sin(rotation)).clamp(4, page.width * 2);
-        object.height = (object.height - delta.dx * math.sin(rotation) + delta.dy * math.cos(rotation)).clamp(4, page.height * 2);
-        live.value++;
-      }),
-      handle(rotated(object.rect.topCenter - Offset(0, 22 / scale)), '도형 회전', Icons.rotate_right, move: (event) {
+      if (!line)
+        for (var i = 0; i < corners.length; i++)
+          handle(onScreen(center + Offset(signs[i].dx * visualWidth, signs[i].dy * visualHeight)),
+            '도형 크기 ${i + 1}', Icons.open_in_full, move: (event) {
+              final delta = rotate(event.delta / scale, -object.rotation);
+              final before = object.rect.center;
+              final width = (object.width + delta.dx * signs[i].dx).clamp(3.0, page.width * 2);
+              final height = (object.height + delta.dy * signs[i].dy).clamp(3.0, page.height * 2);
+              final shift = rotate(Offset((width - object.width) * signs[i].dx / 2,
+                (height - object.height) * signs[i].dy / 2), object.rotation);
+              object.width = width; object.height = height;
+              object.x = before.dx + shift.dx - width / 2;
+              object.y = before.dy + shift.dy - height / 2;
+            }),
+      if (rectangular)
+        for (var i = 0; i < vertices.length && i < 4; i++)
+          handle(onScreen(center + Offset(signs[i].dx * (visualWidth + 23 / scale),
+              signs[i].dy * (visualHeight + 23 / scale))), '모서리 둥글기 ${i + 1}', Icons.rounded_corner,
+            circle: true, move: (event) {
+              final delta = rotate(event.delta / scale, -object.rotation);
+              if (object.corners.length != 4) object.corners = List.filled(4, 0.0);
+              final outward = (delta.dx * signs[i].dx + delta.dy * signs[i].dy) / 2;
+              object.corners[i] = (object.corners[i] + outward).clamp(0, object.rect.shortestSide / 2);
+            }),
+      if (line || !ellipse && !rectangular)
+        for (var i = 0; i < vertices.length; i++)
+          handle(onScreen(rect.topLeft + vertices[i]), line ? '선 끝점 ${i + 1}' : '꼭짓점 ${i + 1}',
+            Icons.add, circle: true, move: (event) {
+              final points = InkPainter.shapeVertices(object);
+              points[i] += rotate(event.delta / scale, -object.rotation);
+              _replaceVertices(object, points);
+            }),
+      handle(onScreen(center - arc), '도형 회전', Icons.rotate_right, circle: true, move: (event) {
         final box = context.findRenderObject() as RenderBox;
-        final delta = box.globalToLocal(event.globalPosition) / scale - object.rect.center;
-        final angle = math.atan2(delta.dy, delta.dx) + math.pi / 2;
+        final aim = box.globalToLocal(event.globalPosition) / scale - object.rect.center;
+        final angle = math.atan2(aim.dy, aim.dx) + math.pi / 2;
         final snapped = (angle / (math.pi / 4)).round() * math.pi / 4;
         object.rotation = (angle - snapped).abs() < .09 ? snapped : angle;
-        live.value++;
       }),
     ]);
+  }
+
+  void _replaceVertices(PageObject object, List<Offset> points) {
+    // Rebase local vertices while keeping their original world positions.
+    final left = points.map((v) => v.dx).reduce(math.min);
+    final top = points.map((v) => v.dy).reduce(math.min);
+    final w = math.max(1.0, points.map((v) => v.dx).reduce(math.max) - left);
+    final h = math.max(1.0, points.map((v) => v.dy).reduce(math.max) - top);
+    final offset = Offset(left + w / 2 - object.width / 2, top + h / 2 - object.height / 2);
+    final center = object.rect.center + Offset(
+      offset.dx * math.cos(object.rotation) - offset.dy * math.sin(object.rotation),
+      offset.dx * math.sin(object.rotation) + offset.dy * math.cos(object.rotation),
+    );
+    object
+      ..x = center.dx - w / 2
+      ..y = center.dy - h / 2
+      ..width = w
+      ..height = h
+      ..vertices = [for (final point in points) Offset((point.dx - left) / w, (point.dy - top) / h)];
   }
 
   Future<void> _shapeProperties(PageObject object) async {
@@ -466,8 +532,8 @@ class _PageSurfaceState extends State<PageSurface> with TickerProviderStateMixin
       for (final object in target.objects.where((o) => o.kind == 'text' && o.text.isNotEmpty && o.rotation.abs() < .02))
         for (final entry in object.text.split('\n').indexed)
           if (entry.$2.trim().isNotEmpty)
-            TextHit(entry.$2, Rect.fromLTWH(object.x, object.y + entry.$1 * object.fontSize * 1.35,
-              math.min(object.width, entry.$2.length * object.fontSize * .55), object.fontSize * 1.35)),
+            TextHit(entry.$2, Rect.fromLTWH(object.x, object.y + entry.$1 * object.fontSize * object.lineHeight,
+              math.min(object.width, entry.$2.length * object.fontSize * .55), object.fontSize * object.lineHeight)),
     ];
   }
 
@@ -480,7 +546,8 @@ class _PageSurfaceState extends State<PageSurface> with TickerProviderStateMixin
       if (right - left < math.min(6, hit.rect.width * .4)) continue;
       final targetY = underline ? hit.rect.bottom : hit.rect.center.dy;
       final tolerance = underline ? (hit.rect.height * .3).clamp(2, 6) : hit.rect.height * .55;
-      if ((bounds.center.dy - targetY).abs() > tolerance) continue;
+      if ((bounds.center.dy - targetY).abs() > tolerance ||
+          right - left < math.min(bounds.width * .25, hit.rect.width * .25)) continue;
       final width = underline ? stroke.width : hit.rect.height;
       final y = targetY;
       matched.add(InkStroke(
@@ -541,7 +608,13 @@ class _PageSurfaceState extends State<PageSurface> with TickerProviderStateMixin
   Future<void> _longPress(Offset at) async {
     if(c.locked||c.laser)return;
     final object=page.objects.reversed.where((o)=>o.kind!='mask'&&o.rect.contains(at)).firstOrNull;
-    if(object!=null){selected.clear();selected.add(object.id);live.value++;_selectionMenu();return;}
+    if (object != null) {
+      selected..clear()..add(object.id);
+      live.value++;
+      final box = context.findRenderObject() as RenderBox;
+      await _objectMenu(object, box.localToGlobal(at * scale));
+      return;
+    }
     if(widget.pdf==null)return;
     final hits=await (_text??=widget.pdf!.text(page).catchError((Object _)=><TextHit>[]));if(!mounted)return;
     final hit=hits.where((h)=>h.rect.inflate(8).contains(at)).firstOrNull;
@@ -579,6 +652,40 @@ class _PageSurfaceState extends State<PageSurface> with TickerProviderStateMixin
         })])
     ]));
   }
+  Future<void> _objectMenu(PageObject object, Offset anchor) async {
+    final option = await contextMenu<String>(context, anchor, [
+      const PopupMenuItem(value: 'edit', child: Text('수정')),
+      const PopupMenuItem(value: 'copy', child: Text('복제')),
+      const PopupMenuItem(value: 'delete', child: Text('삭제')),
+      const PopupMenuItem(value: 'more', child: Text('더보기')),
+    ]);
+    if (!mounted || option == null || c.locked) return;
+    switch (option) {
+      case 'edit':
+        if (object.kind == 'shape') {
+          await _shapeProperties(object);
+        } else if (object.kind == 'text' || object.kind == 'memo') {
+          await _editText(object);
+        } else if (object.kind == 'image') {
+          _cropImage(object);
+        }
+      case 'copy':
+        c.mutatePage((page) => page.objects.add(
+          PageObject.fromJson(object.toJson())..id = newId()..x += 16..y += 16,
+        ), documentId: widget.documentId, pageId: widget.pageId);
+      case 'delete':
+        if (await confirmDelete(context, '선택한 객체를 삭제할까요?') && mounted) {
+          c.mutatePage((page) {
+            page.objects.removeWhere((item) => item.id == object.id);
+            page.effects.removeWhere((effect) => effect.objectId == object.id);
+          }, documentId: widget.documentId, pageId: widget.pageId);
+          selected.remove(object.id);
+        }
+      case 'more':
+        await _selectionMenu();
+    }
+  }
+
   Future<void> _selectionMenu() async {
     if(!mounted||selected.isEmpty)return;
     await panel<void>(context,'선택',(ctx)=>Column(mainAxisSize:MainAxisSize.min,children:[
@@ -595,7 +702,7 @@ class _PageSurfaceState extends State<PageSurface> with TickerProviderStateMixin
         ToolButton(label:'선택 해제',icon:Icons.deselect,onTap:(){selected.clear();live.value++;Navigator.pop(ctx);}),
       ]),
       for(final o in page.objects.where((o)=>selected.contains(o.id)))...[
-        if(o.kind=='text')ListTile(leading:const Icon(Icons.font_download_outlined),title:const Text('글꼴'),onTap:()async{Navigator.pop(ctx);final name=await askText(context,'글꼴',value:o.fontFamily??c.settings['fontFamily']??'',label:'설치된 글꼴 이름');if(name!=null){c.checkpoint(widget.documentId);o.fontFamily=name;c.changed();}}),
+        if(o.kind=='text')ListTile(leading:const Icon(Icons.font_download_outlined),title:const Text('글자 설정'),onTap:(){Navigator.pop(ctx);_textSettings(o);}),
         if(o.kind=='text')ListTile(leading:const Icon(Icons.edit),title:const Text('텍스트 편집'),onTap:()async{Navigator.pop(ctx);final text=await askText(context,'글자',value:o.text,label:'내용',multiline:true);
           if(text!=null){c.checkpoint(widget.documentId);o.text=text;c.changed();}}),
         if(o.kind=='image')ListTile(leading:const Icon(Icons.picture_in_picture_alt),title:const Text('그림 띄우기'),onTap:(){if(o.asset!=null)c.data.figures.add(FigureWindow(assets:[o.asset!]));c.changed();Navigator.pop(ctx);}),
@@ -604,6 +711,66 @@ class _PageSurfaceState extends State<PageSurface> with TickerProviderStateMixin
       if(page.objects.any((o)=>selected.contains(o.id)))ListTile(leading:const Icon(Icons.animation),title:const Text('애니메이션'),onTap:(){Navigator.pop(ctx);_animation();})
     ]));
   }
+  Future<void> _textSettings(PageObject text) async {
+    final platform = Theme.of(context).platform;
+    final fonts = switch (platform) {
+      TargetPlatform.windows => const [('고딕', 'Malgun Gothic'), ('명조', 'Batang'), ('손글씨', 'Gungsuh')],
+      TargetPlatform.macOS || TargetPlatform.iOS => const [('고딕', 'Apple SD Gothic Neo'), ('명조', 'AppleMyungjo')],
+      TargetPlatform.android => const [('고딕', 'sans-serif'), ('명조', 'serif'), ('손글씨', 'cursive')],
+      _ => const [('고딕', 'Noto Sans CJK KR'), ('명조', 'Noto Serif CJK KR')],
+    };
+    void update(void Function() mutate, StateSetter redraw) {
+      if (c.locked || !page.objects.contains(text)) return;
+      c.checkpoint(widget.documentId);
+      mutate();
+      c.changed();
+      redraw(() {});
+    }
+    await panel<void>(context, '글자 설정', (context) => StatefulBuilder(builder: (context, redraw) => Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        Text('안녕하세요, 282Hz입니다', textAlign: TextAlign.center,
+          style: TextStyle(fontFamily: text.fontFamily, fontSize: text.fontSize.clamp(12.0, 27.0), color: Color(text.color),
+            fontWeight: text.bold ? FontWeight.bold : FontWeight.normal,
+            fontStyle: text.italic ? FontStyle.italic : FontStyle.normal)),
+        Wrap(spacing: 5, children: [
+          for (final (label, font) in fonts) ChoiceChip(label: Text(label), selected: text.fontFamily == font,
+            onSelected: (_) => update(() => text.fontFamily = font, redraw)),
+          IconButton(tooltip: '글자 색상', icon: const Icon(Icons.palette_outlined), onPressed: () async {
+            final value = await colorPanel(context, c, initial: text.color);
+            if (context.mounted && value != null) update(() => text.color = value, redraw);
+          }),
+        ]),
+        Row(children: [
+          const Text('글자 크기'),
+          Expanded(child: Slider(value: text.fontSize.clamp(8.0, 72.0), min: 8, max: 72, divisions: 64,
+            onChangeStart: (_) => c.checkpoint(widget.documentId),
+            onChanged: (value) { if (!c.locked) { text.fontSize = value; c.changed(); redraw(() {}); } })),
+          Text('${text.fontSize.round()} pt'),
+        ]),
+        Wrap(children: [
+          IconButton(tooltip: '굵게', isSelected: text.bold, icon: const Icon(Icons.format_bold),
+            onPressed: () => update(() => text.bold = !text.bold, redraw)),
+          IconButton(tooltip: '기울임', isSelected: text.italic, icon: const Icon(Icons.format_italic),
+            onPressed: () => update(() => text.italic = !text.italic, redraw)),
+          IconButton(tooltip: '밑줄', isSelected: text.underline, icon: const Icon(Icons.format_underline),
+            onPressed: () => update(() => text.underline = !text.underline, redraw)),
+          IconButton(tooltip: '취소선', isSelected: text.strike, icon: const Icon(Icons.format_strikethrough),
+            onPressed: () => update(() => text.strike = !text.strike, redraw)),
+          for (final (align, label, icon) in const [
+            ('left', '왼쪽 정렬', Icons.format_align_left), ('center', '가운데 정렬', Icons.format_align_center),
+            ('right', '오른쪽 정렬', Icons.format_align_right),
+          ]) IconButton(tooltip: label, isSelected: text.align == align, icon: Icon(icon),
+            onPressed: () => update(() => text.align = align, redraw)),
+        ]),
+        Wrap(spacing: 5, children: [
+          for (final (height, label) in const [(1.15, '좁게'), (1.35, '보통'), (1.65, '넓게')])
+            ChoiceChip(label: Text(label), selected: text.lineHeight == height,
+              onSelected: (_) => update(() => text.lineHeight = height, redraw)),
+        ]),
+      ],
+    )));
+  }
+
   void _transformSelection() {
     var factor=1.0,angle=0.0,fontSize=18.0;
     panel<void>(context,'크기 · 회전',(ctx)=>StatefulBuilder(builder:(context,set)=>Column(children:[
@@ -712,7 +879,12 @@ class InkPainter extends CustomPainter {
           o.collapsed ? 22 : o.height), const Radius.circular(5)), Paint()..color = const Color(0xffead9a9));
       }
       if (o.kind == 'text' || o.kind == 'memo' && !o.collapsed) {
-        final text=TextPainter(text:TextSpan(text:o.text,style:TextStyle(color:Color(o.color),fontSize:o.fontSize,height:1.35,
+        final text=TextPainter(text:TextSpan(text:o.text,style:TextStyle(color:Color(o.color),fontSize:o.fontSize,height:o.lineHeight,
+          fontWeight: o.bold ? FontWeight.bold : FontWeight.normal,
+          fontStyle: o.italic ? FontStyle.italic : FontStyle.normal,
+          decoration: TextDecoration.combine([
+            if (o.underline) TextDecoration.underline, if (o.strike) TextDecoration.lineThrough,
+          ]),
           fontFamily:o.fontFamily??(controller.settings['fontFamily'] as String?)??'sans-serif',fontFamilyFallback:const ['Malgun Gothic','Noto Sans CJK KR'])),
           textDirection:TextDirection.ltr,textAlign:switch(o.align){'center'=>TextAlign.center,'right'=>TextAlign.right,_=>TextAlign.left});
         text.layout(maxWidth:o.width);text.paint(canvas,Offset.zero);

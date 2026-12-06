@@ -330,7 +330,7 @@ class _WorkspaceScreenState extends State<WorkspaceScreen> with WidgetsBindingOb
         tool('도형', Icons.category_outlined, InkTool.shape),
         _miniButton('이미지', Icons.image_outlined, size, unlocked ? () => _selectTool(InkTool.figure) : null,
           selected: c.tool == InkTool.figure),
-        _miniButton('파일', Icons.file_open_outlined, size, unlocked ? _insertPdf : null),
+        _miniButton('파일', Icons.file_open_outlined, size, unlocked ? _insertFile : null),
       ],
       'edit' => [
         _miniButton('페이지', Icons.dashboard_outlined, size, () => _showPanel('manage')),
@@ -384,6 +384,7 @@ class _WorkspaceScreenState extends State<WorkspaceScreen> with WidgetsBindingOb
             44, () => c.usePreset(preset), floating: true, tint: Color(preset.color),
             selected: preset.key == c.currentPreset.key),
       if (category == 'insert' && group == InkTool.figure) ...[
+        action('갤러리', Icons.photo_library_outlined, () => _insertImage(gallery: true)),
         action('그림 파일', Icons.add_photo_alternate_outlined, _insertImage),
         action('Figure 영역', Icons.crop_free, () => _selectTool(InkTool.figure), selected: true),
       ],
@@ -696,6 +697,15 @@ class _WorkspaceScreenState extends State<WorkspaceScreen> with WidgetsBindingOb
     }.entries)
       SwitchListTile(title:Text(entry.value),value:entry.key=='smooth'||entry.key=='dehook'||entry.key=='palmRejection'?c.settings[entry.key]!=false:c.settings[entry.key]==true,
         onChanged:(v){c.setting(entry.key,v);set((){});}),
+    ListTile(title: const Text('필기 입력'), trailing: DropdownButton<String>(
+      value: c.settings['inkInput'] as String? ?? 'auto',
+      items: const [
+        DropdownMenuItem(value: 'auto', child: Text('자동')),
+        DropdownMenuItem(value: 'pen', child: Text('스타일러스')),
+        DropdownMenuItem(value: 'touch', child: Text('손가락')),
+      ],
+      onChanged: (value) { c.setting('inkInput', value); set(() {}); },
+    )),
     ListTile(title:const Text('도구 크기'),trailing:DropdownButton<double>(value:(c.settings['toolSize'] as num?)?.toDouble()??48,items:const [DropdownMenuItem(value:48,child:Text('기본')),DropdownMenuItem(value:56,child:Text('크게')),DropdownMenuItem(value:64,child:Text('더 크게'))],onChanged:(v){c.setting('toolSize',v);set((){});})),
     ListTile(title:const Text('기본 용지'),trailing:DropdownButton<String>(value:c.settings['defaultPaper']??'A4',items:[for(final p in ['A4','A5','16:9'])DropdownMenuItem(value:p,child:Text(p))],onChanged:(v){c.setting('defaultPaper',v);set((){});})),
     ListTile(title:const Text('기본 글꼴'),subtitle:Text(c.settings['fontFamily']??'시스템'),onTap:()async{final value=await askText(context,'기본 글꼴',value:c.settings['fontFamily']??'',label:'설치된 글꼴 이름');if(value!=null){c.setting('fontFamily',value);set((){});}}),
@@ -727,6 +737,7 @@ class _WorkspaceScreenState extends State<WorkspaceScreen> with WidgetsBindingOb
   }
 
   Future<void> _newPage() async {
+    _closePanel();
     var paper = '현재 페이지';
     var landscape = c.page!.displayWidth > c.page!.displayHeight;
     final current = Size(c.page!.displayWidth, c.page!.displayHeight);
@@ -779,6 +790,7 @@ class _WorkspaceScreenState extends State<WorkspaceScreen> with WidgetsBindingOb
     final pdf = widget.pdf;
     final doc = c.active;
     if (pdf == null || doc == null || c.locked) return;
+    _closePanel();
     final current = c.page!.id;
     final result = await FilePicker.pickFiles(type: FileType.custom, allowedExtensions: ['pdf']);
     if (result.isEmpty || !mounted) return;
@@ -851,12 +863,28 @@ class _WorkspaceScreenState extends State<WorkspaceScreen> with WidgetsBindingOb
     )), documentId: id, pageId: pageId);
   }
 
-  Future<void> _insertImage() async {
+  Future<void> _insertFile() async {
+    final service = transfer;
+    final document = c.active;
+    if (service == null || document == null || c.locked) return;
+    final files = await FilePicker.pickFiles(
+      type: FileType.custom, allowedExtensions: ['pdf', 'pptx', 'txt', 'png', 'jpg', 'jpeg']);
+    if (!mounted || files.isEmpty || c.active != document || c.locked) return;
+    await run('파일 삽입', () async {
+      final bytes = await files.first.readAsBytes();
+      if (!mounted || c.active != document || c.locked) return;
+      await service.import(files.first.name, bytes, insert: true, target: document);
+    });
+  }
+
+  Future<void> _insertImage({bool gallery = false}) async {
     final service = transfer;
     final doc = c.active;
     final page = c.page;
     if (service == null || doc == null || page == null || c.locked) return;
-    final files = await FilePicker.pickFiles(type: FileType.custom, allowedExtensions: ['png', 'jpg', 'jpeg']);
+    final files = await FilePicker.pickFiles(
+      type: gallery ? FileType.image : FileType.custom,
+      allowedExtensions: gallery ? null : ['png', 'jpg', 'jpeg']);
     if (!mounted || files.isEmpty) return;
     await run('그림 삽입', () async {
       final object = await service.imageObject(await files.first.readAsBytes(), maxSize: Size(page.width * .75, page.height * .75));
@@ -975,7 +1003,7 @@ class _WorkspaceScreenState extends State<WorkspaceScreen> with WidgetsBindingOb
       onTap:(){setState(()=>searching=false);if(result.node.isFolder)c.focusFolder(result.node.id);else{c.openDocument(result.node.documentId!);if(result.page!=null){c.setPage(c.active!.pages.indexOf(result.page!));if(result.rect!=null)c.state('focusHit',{'nonce':DateTime.now().microsecondsSinceEpoch,'doc':c.activeId,'page':result.page!.id,'rect':[result.rect!.left,result.rect!.top,result.rect!.width,result.rect!.height]});}}});})),
   ]);
   void _pageSettings(){
-    if(c.page==null)return;final current=c.page!;var background=current.background,layout=current.layout,all=false,landscape=current.width>current.height,fill=false;
+    if(c.page==null)return;_closePanel();final current=c.page!;var background=current.background,layout=current.layout,all=false,landscape=current.width>current.height,fill=false;
     var paper='유지';int color=current.paperColor;
     panel<void>(context,'페이지 설정',(ctx)=>StatefulBuilder(builder:(context,set)=>Column(children:[
       Row(children:[Expanded(child:DropdownButtonFormField<BackgroundKind>(initialValue:background,decoration:const InputDecoration(labelText:'배경'),items:[for(final b in BackgroundKind.values)DropdownMenuItem(value:b,child:Text(backgroundNames[b.index]))],onChanged:(v)=>set(()=>background=v!))),

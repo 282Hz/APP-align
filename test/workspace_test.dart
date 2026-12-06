@@ -134,60 +134,61 @@ void main() {
     expect(c.active!.pages, hasLength(count));
     expect(tester.takeException(), isNull);
   });
-  testWidgets('tab plus opens folders and reference stays in place across tabs', (
-    tester,
-  ) async {
-    final c = fixture(documents: true, dark: true);
-    final original = c.active!;
-    final other = c.addDocument('Reference Sample');
-    other.pages.add(other.pages.single.duplicate(content: false));
-    c.openDocument(original.id);
-    addTearDown(c.dispose);
-    addTearDown(tester.view.resetPhysicalSize);
-    addTearDown(tester.view.resetDevicePixelRatio);
-    await mount(tester, c, const Size(412, 915));
-    await tester.tap(find.byTooltip('탭 추가'));
-    await tester.pumpAndSettle();
-    expect(c.inDocuments, isFalse);
-    expect(original.pages, hasLength(2));
-    await tester.tap(find.byTooltip('폴더'));
-    await tester.pumpAndSettle();
-    await tester.tap(find.byTooltip('이동'));
-    await tester.pumpAndSettle();
-    await captureReview(tester, 'document-add-actions');
-    await tester.tap(find.byTooltip('참고창'));
-    await tester.pumpAndSettle();
-    await tester.tap(find.widgetWithText(ListTile, 'Reference Sample'));
-    await tester.pumpAndSettle();
-    final title = find.byKey(const Key('reference-title'));
-    final originalLocation = tester.getTopLeft(title);
-    expect(find.byType(ReferenceWindow), findsOneWidget);
-    expect(
-      find.byWidgetPredicate(
-        (widget) => widget is DocumentView && widget.readOnly,
-      ),
-      findsOneWidget,
-    );
-    await captureReview(tester, 'reference-expanded');
-    await tester.tap(find.byTooltip('참고창 최소화'));
-    await tester.pumpAndSettle();
-    expect(tester.getTopLeft(title), originalLocation);
-    await tester.drag(title, const Offset(30, 24));
-    await tester.pumpAndSettle();
-    final movedLocation = tester.getTopLeft(title);
-    expect(movedLocation, isNot(originalLocation));
-    await tester.tap(find.text('Reference Sample').first);
-    await tester.pumpAndSettle();
-    expect(c.activeId, other.id);
-    expect(tester.getTopLeft(title), movedLocation);
-    await captureReview(tester, 'reference-minimized-tab');
-    await tester.tap(find.byTooltip('참고창 복원'));
-    await tester.pumpAndSettle();
-    expect(tester.getTopLeft(title), movedLocation);
-    await tester.tap(find.byTooltip('참고창 닫기'));
-    await tester.pumpAndSettle();
-    expect(find.byType(ReferenceWindow), findsNothing);
-  });
+  testWidgets(
+    'tab plus opens folders and reference stays in place across tabs',
+    (tester) async {
+      final c = fixture(documents: true, dark: true);
+      final original = c.active!;
+      final other = c.addDocument('Reference Sample');
+      other.pages.add(other.pages.single.duplicate(content: false));
+      c.openDocument(original.id);
+      addTearDown(c.dispose);
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      await mount(tester, c, const Size(412, 915));
+      await tester.tap(find.byTooltip('탭 추가'));
+      await tester.pumpAndSettle();
+      expect(c.inDocuments, isFalse);
+      expect(original.pages, hasLength(2));
+      await tester.tap(find.byTooltip('폴더'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byTooltip('이동'));
+      await tester.pumpAndSettle();
+      await captureReview(tester, 'document-add-actions');
+      await tester.tap(find.byTooltip('참고창'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.widgetWithText(ListTile, 'Reference Sample'));
+      await tester.pumpAndSettle();
+      final title = find.byKey(const Key('reference-title'));
+      final originalLocation = tester.getTopLeft(title);
+      expect(find.byType(ReferenceWindow), findsOneWidget);
+      expect(
+        find.byWidgetPredicate(
+          (widget) => widget is DocumentView && widget.readOnly,
+        ),
+        findsOneWidget,
+      );
+      await captureReview(tester, 'reference-expanded');
+      await tester.tap(find.byTooltip('참고창 최소화'));
+      await tester.pumpAndSettle();
+      expect(tester.getTopLeft(title), originalLocation);
+      await tester.drag(title, const Offset(30, 24));
+      await tester.pumpAndSettle();
+      final movedLocation = tester.getTopLeft(title);
+      expect(movedLocation, isNot(originalLocation));
+      await tester.tap(find.text('Reference Sample').first);
+      await tester.pumpAndSettle();
+      expect(c.activeId, other.id);
+      expect(tester.getTopLeft(title), movedLocation);
+      await captureReview(tester, 'reference-minimized-tab');
+      await tester.tap(find.byTooltip('참고창 복원'));
+      await tester.pumpAndSettle();
+      expect(tester.getTopLeft(title), movedLocation);
+      await tester.tap(find.byTooltip('참고창 닫기'));
+      await tester.pumpAndSettle();
+      expect(find.byType(ReferenceWindow), findsNothing);
+    },
+  );
 
   testWidgets(
     'double-tap pen replaces the dock and restores it without shifting the page',
@@ -200,6 +201,7 @@ void main() {
       await mount(tester, c, const Size(915, 412));
       final pen = find.byTooltip('펜');
       await tester.tap(pen);
+      await tester.pump(const Duration(milliseconds: 350));
       await tester.pumpAndSettle();
       expect(find.text('밑줄 자동 인식'), findsNothing);
       final document = find.byKey(const ValueKey('document-viewport'));
@@ -230,6 +232,71 @@ void main() {
       expect(c.width, 4.5);
     },
   );
+
+  testWidgets(
+    'portrait grid applies to the chosen documents without moving the viewport',
+    (tester) async {
+      final c = fixture(documents: true);
+      final first = c.activeId!;
+      final second = c.addDocument('Second note').id;
+      c.openDocument(first);
+      addTearDown(c.dispose);
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      await mount(tester, c, const Size(375, 800));
+      await tester.tap(find.byTooltip('보기'));
+      await tester.pumpAndSettle();
+      final viewport = find.byKey(const ValueKey('document-viewport'));
+      final bounds = tester.getRect(viewport);
+      await tester.ensureVisible(find.byTooltip('그리드 표시'));
+      await tester.tap(find.byTooltip('그리드 표시'));
+      await tester.pumpAndSettle();
+      final panel = find.byKey(const ValueKey('big-b'));
+      expect(tester.getRect(panel).bottom, 800);
+      expect(tester.getRect(viewport), bounds);
+      await captureReview(tester, 'phone-grid-settings');
+      await tester.tap(find.text('좁은 줄선'));
+      await tester.tap(find.text('현재 창에 설정'));
+      await tester.pumpAndSettle();
+      expect(c.gridFor(first), GridPreset.linesNarrow);
+      expect(c.gridFor(second), isNull);
+      expect(tester.getRect(viewport), bounds);
+      await tester.tap(find.byTooltip('그리드 숨김'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byTooltip('그리드 표시'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('모든 창에 설정'));
+      await tester.pumpAndSettle();
+      expect(c.gridFor(first), GridPreset.linesNarrow);
+      expect(c.gridFor(second), GridPreset.linesNarrow);
+      await captureReview(tester, 'phone-grid-applied');
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets('left-handed large B panel enters at the left edge', (
+    tester,
+  ) async {
+    final c = fixture(documents: true, left: true, dark: true);
+    addTearDown(c.dispose);
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    await mount(tester, c, const Size(915, 412));
+    final highlighter = find.byTooltip('형광펜');
+    await tester.tap(highlighter);
+    await tester.pump(const Duration(milliseconds: 75));
+    await tester.tap(highlighter);
+    await tester.pumpAndSettle();
+    final panel = find.byKey(const ValueKey('big-b'));
+    expect(tester.getRect(panel).left, 0);
+    expect(find.text('형광펜 설정'), findsOneWidget);
+    await captureReview(tester, 'landscape-left-highlight');
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+    expect(panel, findsNothing);
+    expect(c.tool, InkTool.highlighter);
+    expect(tester.takeException(), isNull);
+  });
 
   testWidgets('folder creation and navigation are connected', (tester) async {
     final c = WorkspaceController(WorkspaceData());

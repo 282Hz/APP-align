@@ -127,8 +127,19 @@ class _MindmapViewState extends State<MindmapView> with SingleTickerProviderStat
   void focus(String? id) {
     c.focusFolder(id);_focused=id;
     final n=c.node(id);if(n==null){final roots=c.children(null);final center=roots.isEmpty?const Offset(500,450):Offset(roots.map((n)=>n.x).reduce((a,b)=>a+b)/roots.length,roots.map((n)=>n.y).reduce((a,b)=>a+b)/roots.length);transform.value=Matrix4.identity()..translateByDouble(viewport.width/2-center.dx,viewport.height/2-center.dy,0,1);saveCamera();return;}
-    final scale=transform.value.getMaxScaleOnAxis().clamp(.5,1.6);
-    final target=Matrix4.identity()..translateByDouble(145-n.x*scale,viewport.height*.45-n.y*scale,0,1)..scaleByDouble(scale,scale,1,1);
+    final children = [n, ...c.children(id)];
+    final left = children.map((node) => node.x).reduce(math.min);
+    final right = children.map((node) => node.x).reduce(math.max);
+    final top = children.map((node) => node.y).reduce(math.min);
+    final bottom = children.map((node) => node.y).reduce(math.max);
+    final scale = math.min(
+      (viewport.width - 24) / (right - left + 120),
+      (viewport.height - 24) / (bottom - top + 140),
+    ).clamp(.28, 1.2);
+    final target = Matrix4.identity()
+      ..translateByDouble(viewport.width / 2 - (left + right) / 2 * scale,
+        viewport.height / 2 - (top + bottom) / 2 * scale, 0, 1)
+      ..scaleByDouble(scale, scale, 1, 1);
     tween=Matrix4Tween(begin:transform.value,end:target).animate(CurvedAnimation(parent:camera,curve:Curves.easeOutCubic));camera.forward(from:0);
   }
   void saveCamera(){c.session['camera']=transform.value.storage.toList();c.changed();}

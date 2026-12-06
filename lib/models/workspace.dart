@@ -238,6 +238,9 @@ class PageObject {
   List<Offset> vertices;
   List<double> corners;
   bool collapsed, annotation;
+  bool bold, italic, underline, strike;
+  double lineHeight;
+  bool get customText => bold || italic || underline || strike || lineHeight != 1.35 || fontFamily != null;
   bool get customShape => vertices.isNotEmpty || corners.isNotEmpty ||
       lineStyle != 'solid' || shape == 'ellipse' || shape == 'square';
   PageObject({
@@ -262,6 +265,11 @@ class PageObject {
     this.lineStyle = 'solid',
     this.collapsed = false,
     this.annotation = false,
+    this.bold = false,
+    this.italic = false,
+    this.underline = false,
+    this.strike = false,
+    this.lineHeight = 1.35,
     List<Offset>? vertices,
     List<double>? corners,
   }) : id = id ?? newId(), vertices = vertices ?? [], corners = corners ?? [];
@@ -286,6 +294,11 @@ class PageObject {
     'align': align,
     if (collapsed) 'collapsed': true,
     if (annotation) 'annotation': true,
+    if (bold) 'bold': true,
+    if (italic) 'italic': true,
+    if (underline) 'underline': true,
+    if (strike) 'strike': true,
+    if (lineHeight != 1.35) 'lineHeight': lineHeight,
     if (lineStyle != 'solid') 'lineStyle': lineStyle,
     if (vertices.isNotEmpty) 'vertices': [for (final v in vertices) [v.dx, v.dy]],
     if (corners.isNotEmpty) 'corners': corners,
@@ -317,6 +330,11 @@ class PageObject {
     align: j['align'] ?? 'left',
     collapsed: j['collapsed'] == true,
     annotation: j['annotation'] == true,
+    bold: j['bold'] == true,
+    italic: j['italic'] == true,
+    underline: j['underline'] == true,
+    strike: j['strike'] == true,
+    lineHeight: number(j['lineHeight'], 1.35),
     lineStyle: j['lineStyle'] as String? ?? 'solid',
     vertices: [for (final v in j['vertices'] as List? ?? const [])
       Offset(number(v[0]), number(v[1]))],

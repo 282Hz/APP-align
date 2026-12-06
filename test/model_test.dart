@@ -9,6 +9,40 @@ import 'package:align_notes/services/local_store.dart';
 import 'package:align_notes/services/workspace_controller.dart';
 
 void main() {
+  test('held pen preserves line direction and rejects an open zigzag', () {
+    InkStroke ink(List<(double, double)> coords) => InkStroke(
+      tool: InkTool.pen,
+      color: 0xff29333d,
+      width: 2,
+      points: [
+        for (final (i, point) in coords.indexed)
+          InkPoint(point.$1, point.$2, .5, i * 10),
+      ],
+    );
+    final line = InkEngine.heldShape(
+      ink([(90, 20), (72, 32), (54, 45), (36, 57), (18, 70)]),
+    );
+    expect(line?.shape, 'line');
+    expect(line!.vertices.first.dx, 1);
+    expect(line.vertices.last.dx, 0);
+    expect(
+      InkEngine.heldShape(ink([(0, 0), (10, 25), (20, 0), (30, 25), (40, 0)])),
+      isNull,
+    );
+    final triangle = InkEngine.heldShape(
+      ink([(0, 0), (30, 0), (60, 0), (48, 24), (36, 48), (18, 24), (0, 0)]),
+    );
+    expect(triangle?.shape, 'triangle');
+    expect(
+      triangle!.vertices.any((point) => (point.dx - .6).abs() < .01),
+      isTrue,
+    );
+    triangle.corners = [0, 3, 5];
+    final restored = PageObject.fromJson(triangle.toJson());
+    expect(restored.vertices, triangle.vertices);
+    expect(restored.corners, [0, 3, 5]);
+  });
+
   test(
     'page duplication remaps animation IDs, clears bookmark, preserves notes',
     () {
