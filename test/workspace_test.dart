@@ -83,6 +83,8 @@ void main() {
       await tester.ensureVisible(manage);
       await tester.tap(manage);
       await tester.pumpAndSettle();
+      await tester.tap(find.byTooltip('페이지'));
+      await tester.pumpAndSettle();
       expect(find.text('페이지 편집'), findsOneWidget);
       await captureReview(tester, 'pages-$left');
       expect(tester.takeException(), isNull);
@@ -199,6 +201,8 @@ void main() {
       addTearDown(tester.view.resetPhysicalSize);
       addTearDown(tester.view.resetDevicePixelRatio);
       await mount(tester, c, const Size(915, 412));
+      await tester.tap(find.byTooltip('필기'));
+      await tester.pumpAndSettle();
       final pen = find.byTooltip('펜');
       await tester.tap(pen);
       await tester.pump(const Duration(milliseconds: 350));
@@ -249,6 +253,7 @@ void main() {
       addTearDown(tester.view.resetPhysicalSize);
       addTearDown(tester.view.resetDevicePixelRatio);
       await mount(tester, c, const Size(375, 800));
+      await tester.ensureVisible(find.byTooltip('보기'));
       await tester.tap(find.byTooltip('보기'));
       await tester.pumpAndSettle();
       final viewport = find.byKey(const ValueKey('document-viewport'));
@@ -289,6 +294,8 @@ void main() {
     addTearDown(tester.view.resetPhysicalSize);
     addTearDown(tester.view.resetDevicePixelRatio);
     await mount(tester, c, const Size(915, 412));
+    await tester.tap(find.byTooltip('필기'));
+    await tester.pumpAndSettle();
     final highlighter = find.byTooltip('형광펜');
     await tester.tap(highlighter);
     await tester.pump(const Duration(milliseconds: 75));
@@ -313,11 +320,118 @@ void main() {
     await mount(tester, c, const Size(412, 915));
     await tester.tap(find.text('폴더 만들기'));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('다음'));
+    await captureReview(tester, 'folder-create');
+    await tester.tap(find.byTooltip('이모지 선택'));
+    await tester.pumpAndSettle();
+    await captureReview(tester, 'folder-emoji');
+    await tester.enterText(find.byType(TextField).last, '현미경');
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('현미경 연구'));
     await tester.pumpAndSettle();
     await tester.enterText(find.byType(TextField).first, '연구');
-    await tester.tap(find.text('완료'));
+    await tester.tap(find.text('저장'));
     await tester.pumpAndSettle();
     expect(c.data.nodes.single.name, '연구');
+    expect(c.data.nodes.single.emoji, '🔬');
   });
+
+  testWidgets('portrait tool menu swipes independently and mode long-press changes handedness', (tester) async {
+    final c = fixture(documents: true);
+    addTearDown(c.dispose);
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    await mount(tester, c, const Size(390, 844));
+    final mode = find.byTooltip('문서');
+    expect(tester.getSize(mode), const Size.square(64));
+    expect(find.byTooltip('펜'), findsNothing);
+    await tester.tap(find.byTooltip('필기'));
+    await tester.pumpAndSettle();
+    await captureReview(tester, 'design-ink-tools');
+    await tester.tap(find.byTooltip('펜'));
+    await tester.pump(const Duration(milliseconds: 350));
+    await tester.pumpAndSettle();
+    await captureReview(tester, 'design-pen-presets');
+    final dock = find.byKey(const ValueKey('main-tools'));
+    await tester.drag(dock, const Offset(-115, 0));
+    await tester.pumpAndSettle();
+    await captureReview(tester, 'design-dock-swiped');
+    final view = find.byTooltip('보기');
+    expect(tester.getCenter(view).dx, lessThan(tester.getTopLeft(mode).dx));
+    await tester.longPress(mode);
+    await tester.pumpAndSettle();
+    expect(c.leftHand, isFalse);
+    expect(tester.getRect(find.text('오른손잡이용')).bottom, lessThan(tester.getTopLeft(mode).dy));
+    await captureReview(tester, 'design-handedness-menu');
+    await tester.tap(find.text('왼손잡이용'));
+    await tester.pumpAndSettle();
+    expect(c.leftHand, isTrue);
+    expect(tester.getTopLeft(mode).dx, 12);
+    await tester.tap(mode);
+    await tester.pumpAndSettle();
+    expect(c.inDocuments, isFalse);
+    expect(find.byTooltip('폴더'), findsOneWidget);
+    await captureReview(tester, 'design-left-folders');
+    expect(tester.takeException(), isNull);
+  });
+
+
+  testWidgets('tool settings, paper and export panels use the portrait workspace', (tester) async {
+    final c = fixture(documents: true);
+    addTearDown(c.dispose);
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    await mount(tester, c, const Size(390, 844));
+
+    Future<void> tap(String tooltip) async {
+      await tester.ensureVisible(find.byTooltip(tooltip));
+      await tester.tap(find.byTooltip(tooltip));
+      await tester.pumpAndSettle();
+    }
+    Future<void> openTool(String label, String capture) async {
+      final tool = find.byTooltip(label);
+      await tester.tap(tool);
+      await tester.pump(const Duration(milliseconds: 75));
+      await tester.tap(tool);
+      await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('big-b')), findsOneWidget);
+      await captureReview(tester, capture);
+    }
+
+    await tap('필기');
+    await openTool('펜', 'design-pen-settings');
+    await tester.tap(find.text('필압에 따라'));
+    await tester.pumpAndSettle();
+    expect(c.settings['penPressure'], 2);
+    await captureReview(tester, 'design-pressure-settings');
+    await tap('닫기');
+    await openTool('형광펜', 'design-highlight-settings');
+    await tap('닫기');
+    await openTool('레이저', 'design-laser-settings');
+    await tap('닫기');
+    await openTool('지우개', 'design-eraser-settings');
+    await tap('닫기');
+    await tap('삽입');
+    await openTool('도형', 'design-shape-settings');
+    await tap('닫기');
+    await tap('이미지');
+    await captureReview(tester, 'design-image-tools');
+    await tap('편집');
+    await tap('용지');
+    await captureReview(tester, 'design-paper-settings');
+    await tester.tap(find.text('A5'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('현재 페이지'));
+    await tester.pumpAndSettle();
+    expect(c.page!.width, closeTo(419.53, .01));
+    await tap('공유');
+    expect(find.text('파일 저장'), findsOneWidget);
+    await captureReview(tester, 'design-export');
+    await tap('닫기');
+    await tap('메뉴');
+    await tester.tap(find.text('설정'));
+    await tester.pumpAndSettle();
+    await captureReview(tester, 'design-settings');
+    expect(tester.takeException(), isNull);
+  });
+
 }

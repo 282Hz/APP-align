@@ -66,13 +66,9 @@ class _BPanelState extends State<BPanel> {
                         : isDoc
                         ? '페이지 편집'
                         : '폴더 관리',
+                    style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w700),
                   ),
                 ),
-                if (isDoc && !script)
-                  TextButton(
-                    onPressed: () => setState(() => bookmarks = !bookmarks),
-                    child: Text(bookmarks ? '전체 페이지' : '목차 · 책갈피'),
-                  ),
                 IconButton(
                   tooltip: '닫기',
                   onPressed: widget.onClose,
@@ -82,51 +78,40 @@ class _BPanelState extends State<BPanel> {
             ),
           ),
           if (isDoc) ...[
-            if (!script && level == 2)
+            if (!script) ...[
+              Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 12),
+                child: Row(children: [
+                  for (final value in [false, true]) Expanded(child: TextButton(
+                    style: TextButton.styleFrom(
+                      backgroundColor: bookmarks == value ? alignGold.withValues(alpha: .22) : null,
+                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(6)),
+                      minimumSize: const Size(0, 32), tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                    ),
+                    onPressed: () => setState(() => bookmarks = value),
+                    child: Text(value ? '목차 · 책갈피' : '전체 페이지', style: const TextStyle(fontSize: 11)),
+                  )),
+                ]),
+              ),
               SingleChildScrollView(
                 scrollDirection: Axis.horizontal,
-                child: Row(
-                  children: [
-                    ToolButton(label: '새 페이지', icon: Icons.add, onTap: c.locked ? null : widget.onNewPage),
-                    ToolButton(label: '페이지 설정', icon: Icons.tune, onTap: c.locked ? null : widget.onPageSettings),
-                    ToolButton(label: '책갈피', icon: Icons.bookmark_outline,
-                      onTap: c.locked ? null : () => _pageMenu(c.page!)),
-                    ToolButton(
-                      label: 'PDF 삽입 · 병합',
-                      icon: Icons.playlist_add,
-                      onTap: c.locked ? null : widget.onImport,
-                    ),
-                    ToolButton(
-                      label: '페이지 복제',
-                      icon: Icons.copy,
-                      onTap: () => c.duplicatePages(_ids),
-                    ),
-                    ToolButton(
-                      label: '페이지 회전',
-                      icon: Icons.rotate_right,
-                      onTap: () {
-                        if (c.locked) return;
-                        c.checkpoint();
-                        for (final p in c.active!.pages.where(
-                          (p) => _ids.contains(p.id),
-                        ))
-                          p.quarterTurns = (p.quarterTurns + 1) % 4;
-                        c.changed();
-                      },
-                    ),
-                    ToolButton(
-                      label: '페이지 추출 · 분할',
-                      icon: Icons.call_split,
-                      onTap: () => _extract(),
-                    ),
-                    ToolButton(
-                      label: '페이지 삭제',
-                      icon: Icons.delete_outline,
-                      onTap: () => _delete(),
-                    ),
-                  ],
-                ),
+                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                child: Row(children: [
+                  _pageAction('삽입', Icons.add, c.locked ? null : _insertMenu),
+                  _pageAction('복제', Icons.copy_outlined, c.locked ? null : () => c.duplicatePages(_ids)),
+                  _pageAction('회전', Icons.rotate_right, c.locked ? null : () {
+                    c.checkpoint();
+                    for (final page in c.active!.pages.where((page) => _ids.contains(page.id))) {
+                      page.quarterTurns = (page.quarterTurns + 1) % 4;
+                    }
+                    c.changed();
+                  }),
+                  _pageAction('책갈피', Icons.bookmark_outline, c.locked ? null : () => _pageMenu(c.page!)),
+                  _pageAction('추출', Icons.content_cut, _extract),
+                  _pageAction('삭제', Icons.delete_outline, c.locked ? null : _delete),
+                ]),
               ),
+            ],
             Expanded(child: script ? _script() : _pages(level)),
           ] else ...[
             if (level > 0)
@@ -200,6 +185,31 @@ class _BPanelState extends State<BPanel> {
     );
   }
 
+  Widget _pageAction(String label, IconData icon, VoidCallback? onTap) => InkWell(
+    onTap: onTap, borderRadius: BorderRadius.circular(6),
+    child: SizedBox(width: 50, height: 45, child: Column(
+      mainAxisAlignment: MainAxisAlignment.center, children: [
+        Icon(icon, size: 18, color: onTap == null ? Theme.of(context).disabledColor : null),
+        Text(label, style: const TextStyle(fontSize: 10)),
+      ],
+    )),
+  );
+
+  Future<void> _insertMenu() async {
+    final action = await panel<String>(context, '페이지 삽입', (context) => Column(children: [
+      ListTile(leading: const Icon(Icons.note_add_outlined), title: const Text('새 페이지'),
+        onTap: () => Navigator.pop(context, 'page')),
+      ListTile(leading: const Icon(Icons.picture_as_pdf_outlined), title: const Text('PDF 삽입 · 병합'),
+        onTap: () => Navigator.pop(context, 'pdf')),
+      ListTile(leading: const Icon(Icons.description_outlined), title: const Text('용지 설정'),
+        onTap: () => Navigator.pop(context, 'paper')),
+    ]));
+    if (!mounted || c.locked) return;
+    if (action == 'page') widget.onNewPage();
+    if (action == 'pdf') widget.onImport();
+    if (action == 'paper') widget.onPageSettings();
+  }
+
   Set<String> get _ids => selected.isEmpty ? {c.page!.id} : Set.of(selected);
   Widget _script() {
     final page = c.page!;
@@ -261,8 +271,8 @@ class _BPanelState extends State<BPanel> {
             .where((p) => !bookmarks || p.bookmark != null)
             .toList();
     return GridView.builder(
-      gridDelegate: const SliverGridDelegateWithMaxCrossAxisExtent(
-        maxCrossAxisExtent: 168,
+      gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
+        crossAxisCount: 3,
         childAspectRatio: .70,
         crossAxisSpacing: 6,
         mainAxisSpacing: 6,
@@ -307,7 +317,7 @@ class _BPanelState extends State<BPanel> {
                   : null,
               borderRadius: BorderRadius.circular(8),
               border: Border.all(
-                color: current ? photoYellow : Colors.black12,
+                color: current ? alignGold : Theme.of(context).colorScheme.outlineVariant,
                 width: current ? 2 : 1,
               ),
             ),

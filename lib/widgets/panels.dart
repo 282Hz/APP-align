@@ -3,16 +3,26 @@ import 'package:flutter/material.dart';
 import '../app/theme.dart';
 import '../services/workspace_controller.dart';
 
-Future<T?> panel<T>(BuildContext context,String title,Widget Function(BuildContext) builder) =>
+Future<T?> panel<T>(BuildContext context, String title, Widget Function(BuildContext) builder, {
+  Color? barrierColor,
+}) =>
   showModalBottomSheet<T>(context:context,isScrollControlled:true,useSafeArea:true,
+    barrierColor: barrierColor ?? const Color(0x38000000),
     constraints:const BoxConstraints(maxWidth:680),builder:(context)=>Padding(
       padding:EdgeInsets.only(bottom:MediaQuery.viewInsetsOf(context).bottom),
       child:ConstrainedBox(constraints:BoxConstraints(maxHeight:MediaQuery.sizeOf(context).height*.88),
         child:Column(mainAxisSize:MainAxisSize.min,children:[
-          Padding(padding:const EdgeInsets.only(left:20,right:8),child:Row(children:[
+          Padding(padding:const EdgeInsets.only(left:18,right:8),child:Row(children:[
             Expanded(child:Text(title,style:Theme.of(context).textTheme.titleMedium)),
             IconButton(tooltip:'닫기',onPressed:()=>Navigator.pop(context),icon:const Icon(Icons.close))])),
-          Flexible(child:SingleChildScrollView(padding:const EdgeInsets.fromLTRB(20,8,20,24),child:builder(context)))]))));
+          Flexible(child:SingleChildScrollView(padding:const EdgeInsets.fromLTRB(18,4,18,16),child:builder(context)))]))));
+
+ButtonStyle tonalActionStyle(BuildContext context) {
+  final colors = Theme.of(context).colorScheme;
+  return FilledButton.styleFrom(
+    backgroundColor: colors.secondaryContainer, foregroundColor: colors.onSecondaryContainer,
+  );
+}
 
 Future<String?> askText(BuildContext context,String title,{String value='',String label='이름',bool multiline=false}) async {
   final input=TextEditingController(text:value);
@@ -41,6 +51,85 @@ class ToolButton extends StatelessWidget {
     child:SizedBox(width:size>0?size:ToolSizing.of(context),height:size>0?size:ToolSizing.of(context),child:Material(color:selected?photoYellow:Theme.of(context).colorScheme.surface,
       borderRadius:BorderRadius.circular(14),child:InkWell(borderRadius:BorderRadius.circular(14),onTap:onTap,onLongPress:onLongPress,
         child:Tooltip(message:label,child:Icon(icon,color:selected?graphite:null,size:22))))));
+}
+
+class OptionRow<T> extends StatelessWidget {
+  const OptionRow({
+    super.key, required this.label, required this.choices, required this.isSelected, required this.onChanged,
+  });
+
+  final String label;
+  final List<(T, String)> choices;
+  final bool Function(T) isSelected;
+  final ValueChanged<T> onChanged;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final outline = theme.colorScheme.outlineVariant;
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 3),
+      child: Row(children: [
+        SizedBox(width: 65, child: Text(label, style: theme.textTheme.bodySmall)),
+        Expanded(child: Material(
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(6), side: BorderSide(color: outline)),
+          clipBehavior: Clip.antiAlias,
+          child: Row(children: [
+            for (final (value, title) in choices) Expanded(child: Material(
+              color: isSelected(value) ? alignGold.withValues(alpha: .21) : Colors.transparent,
+              child: InkWell(
+                onTap: () => onChanged(value),
+                child: Semantics(selected: isSelected(value), button: true, child: Container(
+                  height: 30, alignment: Alignment.center,
+                  decoration: BoxDecoration(border: Border(right: BorderSide(color: outline))),
+                  child: Padding(padding: const EdgeInsets.symmetric(horizontal: 2),
+                    child: FittedBox(fit: BoxFit.scaleDown, child: Text(title, style: TextStyle(
+                      fontSize: 11, fontWeight: isSelected(value) ? FontWeight.w700 : FontWeight.w400,
+                    )))),
+                )),
+              ),
+            )),
+          ]),
+        )),
+      ]),
+    );
+  }
+}
+
+class SwatchRow extends StatelessWidget {
+  const SwatchRow({
+    super.key, required this.colors, required this.selected, required this.onChanged, required this.onCustom,
+  });
+
+  final List<int> colors;
+  final int selected;
+  final ValueChanged<int> onChanged;
+  final VoidCallback onCustom;
+
+  @override
+  Widget build(BuildContext context) => Row(children: [
+    for (final color in colors) Expanded(child: IconButton(
+      tooltip: '색상 #${color.toRadixString(16).substring(2)}',
+      onPressed: () => onChanged(color),
+      padding: EdgeInsets.zero,
+      constraints: const BoxConstraints(minHeight: 38),
+      icon: Container(width: 27, height: 27, decoration: BoxDecoration(
+        shape: BoxShape.circle,
+        color: Color(color),
+        border: Border.all(
+          color: selected == color ? alignGold : Theme.of(context).colorScheme.outlineVariant,
+          width: selected == color ? 2 : 1,
+        ),
+      )),
+    )),
+    Expanded(child: IconButton(
+      tooltip: '사용자 지정 색상',
+      padding: EdgeInsets.zero,
+      constraints: const BoxConstraints(minHeight: 38),
+      onPressed: onCustom,
+      icon: const Icon(Icons.palette_outlined, size: 19),
+    )),
+  ]);
 }
 
 Future<int?> colorPanel(BuildContext context,WorkspaceController c,{int? initial}) async {
@@ -105,7 +194,7 @@ class BigBOverlay extends StatelessWidget {
     final theme = Theme.of(context);
     return Stack(children: [
       Positioned.fill(child: ModalBarrier(
-        color: Colors.black.withValues(alpha: .17), dismissible: true,
+        color: Colors.black.withValues(alpha: .22), dismissible: true,
         onDismiss: onClose, semanticsLabel: '설정 닫기',
       )),
       Align(
@@ -120,8 +209,8 @@ class BigBOverlay extends StatelessWidget {
             constraints: BoxConstraints(
               minHeight: minHeight.clamp(0.0, box.maxHeight),
               maxHeight: box.maxHeight,
-              minWidth: side ? 0 : math.min(box.maxWidth, 640),
-              maxWidth: side ? math.min(box.maxWidth, wide ? 620 : 380) : math.min(box.maxWidth, 640),
+              minWidth: side ? math.min(box.maxWidth * .46, wide ? 620 : 400) : math.min(box.maxWidth, 640),
+              maxWidth: side ? math.min(box.maxWidth * .46, wide ? 620 : 400) : math.min(box.maxWidth, 640),
             ),
             child: Material(
               key: const ValueKey('big-b'),
@@ -129,7 +218,11 @@ class BigBOverlay extends StatelessWidget {
               clipBehavior: Clip.antiAlias,
               shape: RoundedRectangleBorder(
                 side: BorderSide(color: theme.colorScheme.outlineVariant),
-                borderRadius: const BorderRadius.all(Radius.circular(10)),
+                borderRadius: side
+                    ? BorderRadius.horizontal(
+                        left: left ? Radius.zero : const Radius.circular(16),
+                        right: left ? const Radius.circular(16) : Radius.zero)
+                    : const BorderRadius.vertical(top: Radius.circular(20)),
               ),
               child: FocusScope(
                 autofocus: true,
@@ -142,8 +235,8 @@ class BigBOverlay extends StatelessWidget {
                     onHorizontalDragEnd: !side ? null : (event) {
                       if ((event.primaryVelocity ?? 0) * (left ? -1 : 1) > 140) onClose();
                     },
-                    child: SizedBox(height: 16, width: 88, child: Center(child: Container(
-                      height: 3, width: 28,
+                    child: SizedBox(height: side ? 7 : 16, width: 88, child: Center(child: Container(
+                      height: 3, width: side ? 0 : 28,
                       decoration: BoxDecoration(color: theme.colorScheme.outlineVariant,
                         borderRadius: BorderRadius.circular(2)),
                     ))),
@@ -159,7 +252,10 @@ class BigBOverlay extends StatelessWidget {
   });
 }
 
-Future<T?> leftPanel<T>(BuildContext context, String title, Widget Function(BuildContext) builder) =>
+Future<T?> leftPanel<T>(BuildContext context, String title, Widget Function(BuildContext) builder, {
+  bool settingsPage = false,
+  Widget? footer,
+}) =>
   Navigator.of(context).push<T>(PageRouteBuilder<T>(
     opaque: false,
     barrierDismissible: true,
@@ -169,12 +265,15 @@ Future<T?> leftPanel<T>(BuildContext context, String title, Widget Function(Buil
     reverseTransitionDuration: motion,
     pageBuilder: (context, _, _) => Align(
       alignment: Alignment.centerLeft,
-      child: SizedBox(width: math.min(340, MediaQuery.sizeOf(context).width * .86),
+      child: SizedBox(width: settingsPage && MediaQuery.orientationOf(context) == Orientation.portrait
+          ? MediaQuery.sizeOf(context).width
+          : math.min(360, MediaQuery.sizeOf(context).width * .75),
         child: Material(color: Theme.of(context).colorScheme.surface, child: SafeArea(
           child: Column(children: [
-            ListTile(title: Text(title), trailing: IconButton(
+            ListTile(title: Text(title, style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w700)), trailing: IconButton(
               tooltip: '닫기', onPressed: () => Navigator.pop(context), icon: const Icon(Icons.close))),
             Expanded(child: ListView(padding: EdgeInsets.zero, children: [builder(context)])),
+            ?footer,
           ]),
         )),
       ),

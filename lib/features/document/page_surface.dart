@@ -163,13 +163,13 @@ class _PageSurfaceState extends State<PageSurface> with TickerProviderStateMixin
     c.setPage(index,widget.documentId);
     final tool=e.kind==PointerDeviceKind.invertedStylus?InkTool.eraser:c.tool;
     if(drawingTools.contains(tool)) {
-      points=[_point(e)];draft=InkStroke(tool:tool,color:c.color,width:c.width,points:points,opacity:tool==InkTool.highlighter ? (c.settings['highlightOpacity'] as num?)?.toDouble() ?? .34 : .34,
+      points=[_point(e)];draft=InkStroke(tool:tool,color:c.color,width:c.width,points:points,opacity:tool==InkTool.highlighter ? (c.settings['highlightOpacity'] as num?)?.toDouble() ?? .4 : .34,
         pressure: WorkspaceController.penTools.contains(tool)
           ? (e.pressureMax > e.pressureMin && e.kind == PointerDeviceKind.stylus
             ? c.settings['penPressure'] as int? ?? (tool == InkTool.pen ? 0 : 2) : 0) : null);
       live.value++;
     }else if(tool==InkTool.eraser){
-      eraseRestore = c.settings['returnToPen'] == true && c.tool == InkTool.eraser ? c.lastTool(InkTool.pen) : null;
+      eraseRestore = c.settings['returnToPen'] == true && c.tool == InkTool.eraser ? c.toolBeforeEraser : null;
       c.checkpoint(widget.documentId);erasing=true;_erase(start!);
     }
     else if(tool==InkTool.text){pointer=null;_newText(start!);}
@@ -357,6 +357,7 @@ class _PageSurfaceState extends State<PageSurface> with TickerProviderStateMixin
         page.objects.add(object);
         selected..clear()..add(object.id);
         c.rememberTool();
+        if (c.settings['continuousShape'] == false) c.setTool(InkTool.lasso);
       }
   }
 
@@ -732,49 +733,66 @@ class _PageSurfaceState extends State<PageSurface> with TickerProviderStateMixin
       c.changed();
       redraw(() {});
     }
-    await panel<void>(context, '글자 설정', (context) => StatefulBuilder(builder: (context, redraw) => Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-        Text('안녕하세요, 282Hz입니다', textAlign: TextAlign.center,
-          style: TextStyle(fontFamily: text.fontFamily, fontSize: text.fontSize.clamp(12.0, 27.0), color: Color(text.color),
-            fontWeight: text.bold ? FontWeight.bold : FontWeight.normal,
-            fontStyle: text.italic ? FontStyle.italic : FontStyle.normal)),
-        Wrap(spacing: 5, children: [
-          for (final (label, font) in fonts) ChoiceChip(label: Text(label), selected: text.fontFamily == font,
-            onSelected: (_) => update(() => text.fontFamily = font, redraw)),
-          IconButton(tooltip: '글자 색상', icon: const Icon(Icons.palette_outlined), onPressed: () async {
+    await panel<void>(context, '글자 설정', (context) => StatefulBuilder(builder: (context, redraw) {
+      final theme = Theme.of(context);
+      final font = text.fontFamily ?? fonts.first.$2;
+      return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        Container(height: 56, alignment: Alignment.center,
+          decoration: BoxDecoration(color: theme.colorScheme.surfaceContainerLow, borderRadius: BorderRadius.circular(6)),
+          child: Text('안녕하세요, 282Hz입니다', textAlign: TextAlign.center,
+            style: TextStyle(fontFamily: font, fontSize: text.fontSize.clamp(12.0, 27.0), color: Color(text.color),
+              fontWeight: text.bold ? FontWeight.bold : FontWeight.normal,
+              fontStyle: text.italic ? FontStyle.italic : FontStyle.normal,
+              decoration: TextDecoration.combine([
+                if (text.underline) TextDecoration.underline,
+                if (text.strike) TextDecoration.lineThrough,
+              ]),
+            ),
+          ),
+        ),
+        const SizedBox(height: 6),
+        OptionRow(label: '글꼴', choices: [for (final (label, family) in fonts) (family, label)],
+          isSelected: (value) => font == value,
+          onChanged: (value) => update(() => text.fontFamily = value, redraw)),
+        Row(children: [
+          SizedBox(width: 65, child: Text('글자 크기', style: theme.textTheme.bodySmall)),
+          Expanded(child: Slider(value: text.fontSize.clamp(8.0, 72.0), min: 8, max: 72, divisions: 64,
+            onChangeStart: (_) { if (!c.locked) c.checkpoint(widget.documentId); },
+            onChanged: (value) {
+              if (c.locked || !page.objects.contains(text)) return;
+              text.fontSize = value;
+              c.changed();
+              redraw(() {});
+            },
+          )),
+          Container(width: 48, padding: const EdgeInsets.symmetric(vertical: 5), alignment: Alignment.center,
+            decoration: BoxDecoration(border: Border.all(color: theme.colorScheme.outlineVariant),
+              borderRadius: BorderRadius.circular(5)),
+            child: Text('${text.fontSize.round()} pt', style: theme.textTheme.bodySmall)),
+        ]),
+        OptionRow(label: '서식', choices: const [(0, 'B'), (1, 'I'), (2, 'U'), (3, 'S')],
+          isSelected: (value) => [text.bold, text.italic, text.underline, text.strike][value],
+          onChanged: (value) => update(() {
+            switch (value) {
+              case 0: text.bold = !text.bold;
+              case 1: text.italic = !text.italic;
+              case 2: text.underline = !text.underline;
+              case 3: text.strike = !text.strike;
+            }
+          }, redraw)),
+        OptionRow(label: '정렬', choices: const [('left', '왼쪽'), ('center', '가운데'), ('right', '오른쪽')],
+          isSelected: (value) => text.align == value, onChanged: (value) => update(() => text.align = value, redraw)),
+        OptionRow(label: '줄 간격', choices: const [(1.15, '좁게'), (1.35, '보통'), (1.65, '넓게')],
+          isSelected: (value) => text.lineHeight == value,
+          onChanged: (value) => update(() => text.lineHeight = value, redraw)),
+        SwatchRow(colors: const [0xff29333d, 0xffffffff, 0xffb75e54, 0xffc6a555, 0xff6d91a9, 0xff729581],
+          selected: text.color, onChanged: (value) => update(() => text.color = value, redraw),
+          onCustom: () async {
             final value = await colorPanel(context, c, initial: text.color);
             if (context.mounted && value != null) update(() => text.color = value, redraw);
           }),
-        ]),
-        Row(children: [
-          const Text('글자 크기'),
-          Expanded(child: Slider(value: text.fontSize.clamp(8.0, 72.0), min: 8, max: 72, divisions: 64,
-            onChangeStart: (_) => c.checkpoint(widget.documentId),
-            onChanged: (value) { if (!c.locked) { text.fontSize = value; c.changed(); redraw(() {}); } })),
-          Text('${text.fontSize.round()} pt'),
-        ]),
-        Wrap(children: [
-          IconButton(tooltip: '굵게', isSelected: text.bold, icon: const Icon(Icons.format_bold),
-            onPressed: () => update(() => text.bold = !text.bold, redraw)),
-          IconButton(tooltip: '기울임', isSelected: text.italic, icon: const Icon(Icons.format_italic),
-            onPressed: () => update(() => text.italic = !text.italic, redraw)),
-          IconButton(tooltip: '밑줄', isSelected: text.underline, icon: const Icon(Icons.format_underline),
-            onPressed: () => update(() => text.underline = !text.underline, redraw)),
-          IconButton(tooltip: '취소선', isSelected: text.strike, icon: const Icon(Icons.format_strikethrough),
-            onPressed: () => update(() => text.strike = !text.strike, redraw)),
-          for (final (align, label, icon) in const [
-            ('left', '왼쪽 정렬', Icons.format_align_left), ('center', '가운데 정렬', Icons.format_align_center),
-            ('right', '오른쪽 정렬', Icons.format_align_right),
-          ]) IconButton(tooltip: label, isSelected: text.align == align, icon: Icon(icon),
-            onPressed: () => update(() => text.align = align, redraw)),
-        ]),
-        Wrap(spacing: 5, children: [
-          for (final (height, label) in const [(1.15, '좁게'), (1.35, '보통'), (1.65, '넓게')])
-            ChoiceChip(label: Text(label), selected: text.lineHeight == height,
-              onSelected: (_) => update(() => text.lineHeight = height, redraw)),
-        ]),
-      ],
-    )));
+      ]);
+    }));
   }
 
   void _transformSelection() {

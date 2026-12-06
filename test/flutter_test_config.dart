@@ -22,6 +22,14 @@ Future<void> testExecutable(FutureOr<void> Function() main) async {
         for(final asset in font['fonts'] as List){loader.addFont(rootBundle.load(asset['asset'] as String));}
         await loader.load();
       }
+      if (Platform.isWindows) {
+        final emoji = File('$windows/Fonts/seguiemj.ttf');
+        if (await emoji.exists()) {
+          final bytes = await emoji.readAsBytes();
+          final emojiLoader = FontLoader('Segoe UI Emoji')..addFont(Future.value(ByteData.sublistView(bytes)));
+          await emojiLoader.load();
+        }
+      }
       for(final name in ['Malgun Gothic','Roboto','sans-serif','serif','monospace','Ahem','FlutterTest']){
         if(families.contains(name))continue;
         final loader=FontLoader(name)..addFont(Future.value(ByteData.sublistView(bytes)));await loader.load();
