@@ -9,6 +9,7 @@ class InkEngine {
     List<InkPoint> raw, {
     bool smooth = true,
     bool dehook = true,
+    int? smoothing,
   }) {
     if (raw.length < 4) return List.of(raw);
     final points = List<InkPoint>.of(raw);
@@ -39,13 +40,16 @@ class InkEngine {
         }
       }
     }
-    if (!smooth) return points;
+    final strength = smoothing ?? (smooth ? 2 : 0);
+    if (strength == 0) return points;
+    final neighborWeight = const [.0, .06, .10, .17][strength.clamp(0, 3)];
+    final centerWeight = 1 - 2 * neighborWeight;
     return [
       points.first,
       for (var i = 1; i < points.length - 1; i++)
         InkPoint(
-          points[i].x * .8 + (points[i - 1].x + points[i + 1].x) * .1,
-          points[i].y * .8 + (points[i - 1].y + points[i + 1].y) * .1,
+          points[i].x * centerWeight + (points[i - 1].x + points[i + 1].x) * neighborWeight,
+          points[i].y * centerWeight + (points[i - 1].y + points[i + 1].y) * neighborWeight,
           points[i].p,
           points[i].t,
           points[i].tilt,

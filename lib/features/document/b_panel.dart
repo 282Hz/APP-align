@@ -7,6 +7,8 @@ import '../../models/workspace.dart';
 import '../../services/pdf_service.dart';
 import '../../services/workspace_controller.dart';
 import '../../widgets/panels.dart';
+import '../../widgets/workspace_layout.dart';
+import '../mindmap/mindmap_view.dart';
 import 'page_surface.dart';
 
 class BPanel extends StatefulWidget {
@@ -15,7 +17,8 @@ class BPanel extends StatefulWidget {
   final VoidCallback onImport;
   final VoidCallback onClose;
   final VoidCallback onNewPage, onPageSettings;
-  final bool showScript;
+  final bool showScript, expanded;
+  final VoidCallback? onResize;
   final void Function(List<NotePage>) onExtract;
   const BPanel({
     super.key,
@@ -25,6 +28,8 @@ class BPanel extends StatefulWidget {
     required this.onNewPage,
     required this.onPageSettings,
     this.showScript = false,
+    this.expanded = false,
+    this.onResize,
     required this.onExtract,
     this.pdf,
   });
@@ -49,6 +54,7 @@ class _BPanelState extends State<BPanel> {
   Widget build(BuildContext context) {
     const level = 2;
     final isDoc = c.inDocuments;
+    final layout = WorkspaceLayout(MediaQuery.sizeOf(context));
     return Material(
       color: Theme.of(context).colorScheme.surface,
       borderRadius: BorderRadius.circular(18),
@@ -66,8 +72,13 @@ class _BPanelState extends State<BPanel> {
                         : isDoc
                         ? '페이지 편집'
                         : '폴더 관리',
-                    style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w700),
+                    style: TextStyle(fontSize: layout.title, fontWeight: FontWeight.w700),
                   ),
+                ),
+                if (widget.onResize != null) IconButton(
+                  tooltip: widget.expanded ? '페이지 창 축소' : '페이지 창 확대',
+                  onPressed: widget.onResize,
+                  icon: Icon(widget.expanded ? Icons.close_fullscreen : Icons.open_in_full),
                 ),
                 IconButton(
                   tooltip: '닫기',
@@ -187,10 +198,11 @@ class _BPanelState extends State<BPanel> {
 
   Widget _pageAction(String label, IconData icon, VoidCallback? onTap) => InkWell(
     onTap: onTap, borderRadius: BorderRadius.circular(6),
-    child: SizedBox(width: 50, height: 45, child: Column(
+    child: SizedBox(width: WorkspaceLayout(MediaQuery.sizeOf(context)).hit + 4,
+      height: WorkspaceLayout(MediaQuery.sizeOf(context)).hit, child: Column(
       mainAxisAlignment: MainAxisAlignment.center, children: [
-        Icon(icon, size: 18, color: onTap == null ? Theme.of(context).disabledColor : null),
-        Text(label, style: const TextStyle(fontSize: 10)),
+        Icon(icon, size: WorkspaceLayout(MediaQuery.sizeOf(context)).headerIcon, color: onTap == null ? Theme.of(context).disabledColor : null),
+        Text(label, style: TextStyle(fontSize: WorkspaceLayout(MediaQuery.sizeOf(context)).tablet ? 13 : 11)),
       ],
     )),
   );
@@ -201,8 +213,6 @@ class _BPanelState extends State<BPanel> {
         onTap: () => Navigator.pop(context, 'page')),
       ListTile(leading: const Icon(Icons.picture_as_pdf_outlined), title: const Text('PDF 삽입 · 병합'),
         onTap: () => Navigator.pop(context, 'pdf')),
-      ListTile(leading: const Icon(Icons.description_outlined), title: const Text('용지 설정'),
-        onTap: () => Navigator.pop(context, 'paper')),
     ]));
     if (!mounted || c.locked) return;
     if (action == 'page') widget.onNewPage();
@@ -270,9 +280,10 @@ class _BPanelState extends State<BPanel> {
         pages = c.active!.pages
             .where((p) => !bookmarks || p.bookmark != null)
             .toList();
-    return GridView.builder(
-      gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
-        crossAxisCount: 3,
+    return LayoutBuilder(builder: (context, constraints) => GridView.builder(
+      key: const ValueKey('page-thumbnails'),
+      gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+        crossAxisCount: constraints.maxWidth >= 660 ? 4 : constraints.maxWidth >= 312 ? 3 : 2,
         childAspectRatio: .70,
         crossAxisSpacing: 6,
         mainAxisSpacing: 6,
@@ -368,7 +379,9 @@ class _BPanelState extends State<BPanel> {
         return DragTarget<List<String>>(
           onWillAcceptWithDetails: (_) => !c.locked,
           onAcceptWithDetails: (d) => c.reorderPages(d.data, index),
-          builder: (context, candidates, rejected) => Container(
+          builder: (context, candidates, rejected) => AnimatedContainer(
+            duration: const Duration(milliseconds: 140),
+            padding: EdgeInsets.only(top: candidates.isEmpty ? 0 : 10),
             decoration: BoxDecoration(
               border: candidates.isEmpty
                   ? null
@@ -388,7 +401,7 @@ class _BPanelState extends State<BPanel> {
           ),
         );
       },
-    );
+    ));
   }
 
   Widget _nodes(int level) {
@@ -409,9 +422,18 @@ class _BPanelState extends State<BPanel> {
     void open(WorkspaceNode n) {
       if (n.isFolder)
         c.focusFolder(n.id);
-      else
+      else {
+        widget.onClose();
         c.openDocument(n.documentId!);
+      }
     }
+
+    Widget nodeIcon(WorkspaceNode node, double size) => SizedBox.square(
+      dimension: size,
+      child: CustomPaint(painter: NodePainter(node.isFolder ? '' :
+        (c.data.documents[node.documentId]?.metadata['originalFormat'] as String? ?? 'NOTE'),
+        folderColor: node.folderColorArgb, emoji: node.emoji, dark: c.dark)),
+    );
 
     if (sort == 'free' && level > 0 && nodes.isNotEmpty) {
       final minX = nodes.map((n) => n.x).reduce(math.min) - 70,
@@ -441,13 +463,7 @@ class _BPanelState extends State<BPanel> {
                       width: 90,
                       child: Column(
                         children: [
-                          Icon(
-                            n.isFolder
-                                ? Icons.folder
-                                : Icons.description_outlined,
-                            color: Color(n.color),
-                            size: 44,
-                          ),
+                          nodeIcon(n, 58),
                           Text(
                             n.name,
                             maxLines: 2,
@@ -471,23 +487,11 @@ class _BPanelState extends State<BPanel> {
           for (final n in nodes)
             ListTile(
               contentPadding: const EdgeInsets.symmetric(horizontal: 10),
-              leading: level > 0
-                  ? Icon(
-                      n.isFolder
-                          ? Icons.folder_outlined
-                          : Icons.description_outlined,
-                      color: Color(n.color),
-                    )
-                  : null,
+              leading: level > 0 ? nodeIcon(n, 46) : null,
               title: level == 0
                   ? Column(
                       children: [
-                        Icon(
-                          n.isFolder
-                              ? Icons.folder_outlined
-                              : Icons.description_outlined,
-                          color: Color(n.color),
-                        ),
+                        nodeIcon(n, 44),
                         Text(
                           n.name,
                           maxLines: 2,
@@ -501,9 +505,9 @@ class _BPanelState extends State<BPanel> {
             ),
         ],
       );
-    return GridView.count(
-      crossAxisCount: view == 'large' ? 2 : 3,
-      childAspectRatio: .85,
+    return GridView.extent(
+      maxCrossAxisExtent: view == 'large' ? 220 : 150,
+      childAspectRatio: .92,
       children: [
         for (final n in nodes)
           InkWell(
@@ -511,13 +515,7 @@ class _BPanelState extends State<BPanel> {
             child: Column(
               mainAxisAlignment: MainAxisAlignment.center,
               children: [
-                Icon(
-                  n.isFolder
-                      ? Icons.folder_outlined
-                      : Icons.description_outlined,
-                  color: Color(n.color),
-                  size: view == 'large' ? 48 : 32,
-                ),
+                nodeIcon(n, view == 'large' ? 70 : 54),
                 Text(
                   n.name,
                   maxLines: 2,

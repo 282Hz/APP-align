@@ -75,6 +75,7 @@ class WorkspaceNode {
   String id, name;
   String? parentId, documentId;
   String emoji;
+  int? folderColorArgb;
   double x, y, size, rotation;
   int color, created, modified;
   NodeShape shape;
@@ -85,6 +86,7 @@ class WorkspaceNode {
     this.parentId,
     this.documentId,
     this.emoji = '',
+    this.folderColorArgb,
     this.x = 600,
     this.y = 500,
     this.size = 80,
@@ -106,6 +108,7 @@ class WorkspaceNode {
     'parent': parentId,
     'document': documentId,
     if (emoji.isNotEmpty) 'emoji': emoji,
+    if (isFolder && folderColorArgb != null) 'folderColor': folderColorArgb,
     'x': x,
     'y': y,
     'size': size,
@@ -122,6 +125,7 @@ class WorkspaceNode {
     parentId: j['parent'],
     documentId: j['document'],
     emoji: j['emoji'] as String? ?? '',
+    folderColorArgb: j['document'] == null ? j['folderColor'] as int? : null,
     x: number(j['x']),
     y: number(j['y']),
     size: number(j['size'], 80),

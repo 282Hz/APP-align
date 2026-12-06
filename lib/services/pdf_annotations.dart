@@ -164,7 +164,7 @@ class PdfAnnotations {
         final count = switch (o.shape) {'triangle' => 3, 'star' => 10, 'hexagon' => 6, _ => 5};
         for (var i = 0; i < count; i++) {
           final angle = -math.pi / 2 + i * math.pi * 2 / count;
-          final radius = o.shape == 'star' && i.isOdd ? .43 : 1;
+          final radius = o.shape == 'star' && i.isOdd ? .381966 : 1;
           final x = o.width / 2 * (1 + math.cos(angle) * radius);
           final y = o.height / 2 * (1 - math.sin(angle) * radius);
           cmd += '$x $y ${i == 0 ? 'm' : 'l'} ';

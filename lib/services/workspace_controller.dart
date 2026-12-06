@@ -139,7 +139,7 @@ class WorkspaceController extends ChangeNotifier {
   static const _presetKeys = {
     InkTool.pen: ['penPressure', 'autoUnderline'],
     InkTool.highlighter: ['highlightOpacity'],
-    InkTool.shape: ['shape', 'shapeFill', 'shapeStroke'],
+    InkTool.shape: ['shape', 'shapeFill', 'shapeStroke', 'shapeFillColor'],
   };
 
   ToolPreset get currentPreset {
@@ -148,21 +148,50 @@ class WorkspaceController extends ChangeNotifier {
       options: {for (final key in keys) if (settings[key] != null) key: settings[key]});
   }
 
+  void _savePresets(List<ToolPreset> styles) {
+    final favorite = styles.where((value) => value.favorite);
+    final recent = styles.where((value) => !value.favorite);
+    settings['presets'] = [
+      ...favorite,
+      for (final group in [InkTool.pen, InkTool.highlighter, InkTool.shape])
+        ...recent.where((value) => toolGroup(value.tool) == group).take(3),
+    ].map((value) => value.toJson()).toList();
+    changed();
+  }
+
   void rememberTool() {
-    final p=currentPreset,all=presets;
-    final old=all.where((v)=>v.key==p.key).firstOrNull;
-    if(old!=null)p.favorite=old.favorite;
-    all.removeWhere((v)=>v.key==p.key);
-    final favorites=all.where((v)=>v.favorite).toList();
-    if(p.favorite)favorites.insert(0,p);
-    final recent=[if(!p.favorite)p,...all.where((v)=>!v.favorite)].take(math.max(5-favorites.length,0));
-    settings['presets']=[...favorites,...recent].map((v)=>v.toJson()).toList();changed();
+    final preset = currentPreset;
+    if (!_presetKeys.containsKey(toolGroup(preset.tool))) return;
+    final styles = presets;
+    if (styles.any((item) => item.favorite && item.key == preset.key)) { changed(); return; }
+    styles.removeWhere((item) => item.key == preset.key);
+    _savePresets([preset, ...styles]);
   }
-  void favorite(ToolPreset p) {
-    final all=presets;final found=all.where((v)=>v.key==p.key).firstOrNull;
-    if(found==null){p.favorite=true;all.insert(0,p);}else{found.favorite=!found.favorite;}
-    settings['presets']=all.map((v)=>v.toJson()).toList();changed();
+
+  void favorite(ToolPreset preset) {
+    final styles = presets;
+    final current = styles.where((item) => item.key == preset.key).firstOrNull;
+    final value = ToolPreset.fromJson(preset.toJson())..favorite = !(current?.favorite ?? false);
+    styles.removeWhere((item) => item.key == value.key);
+    if (value.favorite) {
+      styles.add(value);
+    } else {
+      styles.insert(0, value);
+    }
+    _savePresets(styles);
   }
+
+  void reorderPreset(ToolPreset moved, ToolPreset before) {
+    final styles = presets;
+    final moving = styles.where((item) => item.favorite && item.key == moved.key).firstOrNull;
+    final target = styles.where((item) => item.favorite && item.key == before.key).firstOrNull;
+    if (moving == null || target == null || moving == target ||
+        toolGroup(moving.tool) != toolGroup(target.tool)) return;
+    styles.remove(moving);
+    styles.insert(styles.indexOf(target), moving);
+    _savePresets(styles);
+  }
+
   void usePreset(ToolPreset preset) {
     setTool(preset.tool);
     for (final key in _presetKeys[toolGroup(preset.tool)] ?? const []) {
@@ -274,9 +303,9 @@ class WorkspaceController extends ChangeNotifier {
     }
     changed();
   }
-  WorkspaceNode addFolder(String name,{NodeShape shape=NodeShape.folder,int color=0xfff2d34f,List<String>? tags,String? parent,String emoji=''}) {
+  WorkspaceNode addFolder(String name,{NodeShape shape=NodeShape.folder,int color=0xfff2d34f,List<String>? tags,String? parent,String emoji='',int? folderColorArgb}) {
     final p=parent??folderId;final base=node(p)?.position??const Offset(500,450);
-    final n=WorkspaceNode(name:name,parentId:p,shape:shape,color:color,tags:tags,emoji:emoji,
+    final n=WorkspaceNode(name:name,parentId:p,shape:shape,color:color,tags:tags,emoji:emoji,folderColorArgb:folderColorArgb,
       x:base.dx+(p==null?0:240),y:base.dy+children(p).length*140);
     data.nodes.add(n);changed();return n;
   }
