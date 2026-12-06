@@ -116,8 +116,13 @@ class WorkspaceController extends ChangeNotifier {
         toolGroup(value) == group && value != InkTool.underline).firstOrNull ?? group;
   }
 
+  InkTool get toolBeforeEraser => InkTool.values
+    .where((value) => value != InkTool.eraser && value.name == settings['toolBeforeEraser'])
+    .firstOrNull ?? lastTool(InkTool.pen);
+
   void setTool(InkTool value) {
     if (tool == value) return;
+    if (value == InkTool.eraser) settings['toolBeforeEraser'] = tool.name;
     final group = toolGroup(value);
     final previous = toolGroup(tool);
     final options = settings['toolOptions'] ??= <String, dynamic>{};

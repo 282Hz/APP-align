@@ -104,15 +104,18 @@ Future<WorkspaceNode?> folderEditor(BuildContext context, WorkspaceController c,
           )),
         )),
         const SizedBox(height: 8),
-        TextField(controller: name, decoration: const InputDecoration(labelText: '폴더 이름', hintText: '새 폴더'),
-          onSubmitted: (_) => save()),
-        if (existing?.tags.isNotEmpty == true)
-          TextField(controller: tags, decoration: const InputDecoration(labelText: '#태그')),
+        TextField(controller: name, decoration: InputDecoration(
+          labelText: '폴더 이름', hintText: '새 폴더',
+          suffixIcon: IconButton(tooltip: '폴더 태그', icon: const Icon(Icons.tag, size: 18), onPressed: () async {
+            final value = await askText(context, '폴더 태그', label: '태그', value: tags.text);
+            if (context.mounted && value != null) tags.text = value;
+          }),
+        ), onSubmitted: (_) => save()),
         const SizedBox(height: 10),
         Row(mainAxisAlignment: MainAxisAlignment.end, children: [
           FilledButton.tonal(onPressed: () => Navigator.pop(sheetContext), child: const Text('취소')),
           const SizedBox(width: 7),
-          FilledButton(onPressed: save, child: Text(existing == null ? '만들기' : '저장')),
+          FilledButton(onPressed: save, child: const Text('저장')),
         ]),
       ]);
     }),

@@ -58,8 +58,8 @@ ThemeData alignTheme(bool dark) {
       style: FilledButton.styleFrom(
         backgroundColor: alignGold,
         foregroundColor: graphite,
-        minimumSize: const Size(48, 48),
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+        minimumSize: const Size(48, 40),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
       ),
     ),
     inputDecorationTheme: InputDecorationTheme(
