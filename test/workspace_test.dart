@@ -648,6 +648,8 @@ void main() {
     await captureReview(tester, 'design-image-tools');
     await tap('편집');
     await tap('용지');
+    expect(find.byKey(const ValueKey('big-b')), findsOneWidget);
+    expect(find.byKey(const ValueKey('secondary-dock')), findsNothing);
     await captureReview(tester, '00-paper-settings');
     await tester.tap(find.text('A5'));
     await tester.pumpAndSettle();

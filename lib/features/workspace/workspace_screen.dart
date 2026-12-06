@@ -63,6 +63,8 @@ class _WorkspaceScreenState extends State<WorkspaceScreen> with WidgetsBindingOb
   double exportWidth = 1800;
   String query='',busyLabel='';
   String? openPanel, referenceId;
+  Widget? _paperControls;
+  bool? _paperReturnToExpandedPages;
   final searchInput=TextEditingController();
   List<({WorkspaceNode node,NotePage? page,String text,Rect? rect})> results=[];
   int searchGeneration=0;
@@ -485,7 +487,13 @@ class _WorkspaceScreenState extends State<WorkspaceScreen> with WidgetsBindingOb
       c.inlineFormatting = false;
       c.focusInlineText?.call();
     }
-    setState(() { openPanel = null; pagesExpanded = false; });
+    setState(() {
+      final returnToPages = openPanel == 'paper' ? _paperReturnToExpandedPages : null;
+      openPanel = returnToPages == null ? null : 'manage';
+      pagesExpanded = returnToPages ?? false;
+      _paperControls = null;
+      _paperReturnToExpandedPages = null;
+    });
   }
 
   void _showPanel(String name) {
@@ -928,6 +936,7 @@ class _WorkspaceScreenState extends State<WorkspaceScreen> with WidgetsBindingOb
       'manage' => _layout.tablet ? 720.0 : 560.0,
       'pen' || 'highlighter' => _layout.tablet ? 520.0 : 400.0,
       'eraser' || 'laser' => _layout.tablet ? 440.0 : 380.0,
+      'paper' => _layout.tablet ? 490.0 : 365.0,
       _ => _layout.tablet ? 560.0 : 460.0,
     };
     return math.min(cap, available * (side ? (_layout.tablet ? .58 : .46) : name == 'manage' ? .96 : .90));
@@ -954,6 +963,7 @@ class _WorkspaceScreenState extends State<WorkspaceScreen> with WidgetsBindingOb
           value: c.settings['includePartialSelection'] != false,
           onChanged: (value) => c.setting('includePartialSelection', value)));
     }
+    if (name == 'paper' && _paperControls != null) return _details('용지 설정', _paperControls!);
     if (name.startsWith('text-style-')) return _textStylePanel(name.substring(11));
     if (name == 'grid') return _gridPanel();
     if (name == 'laser') return _laserPanel();
@@ -1674,7 +1684,6 @@ class _WorkspaceScreenState extends State<WorkspaceScreen> with WidgetsBindingOb
     final doc = c.active;
     final current = c.page;
     if (doc == null || current == null) return;
-    _closePanel();
     var background = current.background;
     var layout = current.layout;
     var landscape = current.width > current.height;
@@ -1682,9 +1691,9 @@ class _WorkspaceScreenState extends State<WorkspaceScreen> with WidgetsBindingOb
     var fill = false;
     var paper = '유지';
     var color = current.paperColor;
-    panel<void>(context, '용지 설정', (ctx) => StatefulBuilder(builder: (context, update) {
+    final controls = StatefulBuilder(builder: (context, update) {
       void apply(bool all) {
-        if (c.locked || c.active != doc) return;
+        if (c.locked || c.active != doc || !doc.pages.contains(current)) return;
         c.checkpoint();
         for (final page in all ? doc.pages : [current]) {
           page.background = background;
@@ -1720,7 +1729,7 @@ class _WorkspaceScreenState extends State<WorkspaceScreen> with WidgetsBindingOb
           page.height = size.height;
         }
         c.changed();
-        Navigator.pop(ctx);
+        _closePanel();
       }
       final outline = Theme.of(context).colorScheme.outlineVariant;
       final original = Size(current.width, current.height);
@@ -1774,7 +1783,13 @@ class _WorkspaceScreenState extends State<WorkspaceScreen> with WidgetsBindingOb
           FilledButton(onPressed: () => apply(true), child: const Text('전체 페이지')),
         ]),
       ]);
-    }), barrierColor: const Color(0x0f000000), maxWidth: _layout.tablet ? 490 : 365);
+    });
+    setState(() {
+      _paperReturnToExpandedPages = openPanel == 'manage' ? pagesExpanded : null;
+      _paperControls = controls;
+      openPanel = 'paper';
+      pagesExpanded = false;
+    });
   }
   void _recognizePage(){
     if(transfer==null||c.page==null)return;
