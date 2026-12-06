@@ -82,9 +82,29 @@ TextStyle? _rangeStyle(List<DocumentTextRun> runs, int offset, TextStyle base,
 /// UTF-16 offsets use the same coordinate system as EditableText and the IME.
 class DocumentTextController extends TextEditingController {
   List<DocumentTextRun> runs = [];
+  final base = <String, Object?>{};
   double scale = 1;
 
-  void load(PageObject object) {
+  void load(PageObject object, {Map<String, Object?>? defaults}) {
+    base
+      ..clear()
+      ..addAll({
+        'fontFamily': object.fontFamily,
+        'textColor': object.color,
+        'textBackground': object.textBackground,
+        'textSize': object.fontSize,
+        'textAlign': object.align,
+        'textLineHeight': object.lineHeight,
+        'textBold': object.bold,
+        'textItalic': object.italic,
+        'textUnderline': object.underline,
+        'textStrike': object.strike,
+      });
+    if (defaults != null) {
+      for (final key in base.keys.toList()) {
+        if (defaults.containsKey(key)) base[key] = defaults[key];
+      }
+    }
     value = TextEditingValue(
       text: object.text, selection: TextSelection.collapsed(offset: object.text.length));
     runs = List.of(object.textRuns);
@@ -143,6 +163,8 @@ class DocumentTextController extends TextEditingController {
     notifyListeners();
     return true;
   }
+
+  Object? styleValue(String key) => atSelection(key) ?? base[key];
 
   Object? atSelection(String key) {
     if (!selection.isValid || selection.isCollapsed) return null;

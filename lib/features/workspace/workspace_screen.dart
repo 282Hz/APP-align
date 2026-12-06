@@ -34,7 +34,19 @@ class _WorkspaceScreenState extends State<WorkspaceScreen> with WidgetsBindingOb
   TransferService? get transfer=>widget.pdf==null?null:TransferService(c,widget.pdf!);
   bool immersive = false, presenting = false, busy = false, searching = false;
   String? get category => c.session['toolCategory'] as String?;
-  bool toolChosen = false;
+  final _chosenToolDocuments = <String>{};
+  bool get toolChosen => _chosenToolDocuments.contains(c.activeId);
+  set toolChosen(bool value) {
+    if (c.activeId case final id?) {
+      if (value) {
+        _chosenToolDocuments.add(id);
+      } else {
+        _chosenToolDocuments.remove(id);
+      }
+    }
+  }
+  String? _edgeEntryGroup;
+  bool _edgeEntryFromEnd = false;
   WorkspaceLayout _layout = WorkspaceLayout(Size.zero);
   final mapView = GlobalKey<MindmapViewState>();
   ({String document, Rect icon})? _opening;
@@ -85,13 +97,15 @@ class _WorkspaceScreenState extends State<WorkspaceScreen> with WidgetsBindingOb
           } else {
             _toggleSearch();
           }
+        } else if (c.inlineText != null) {
+          c.commitInlineText?.call();
         } else if (immersive || presenting) {
           if (presenting) c.state('laser', false);
           setState(() { immersive = false; presenting = false; });
         } else if (newTabReturn != null) {
           _cancelNewTab();
         } else if (c.inDocuments || c.folderId != null) {
-          _openFolders(root: true);
+          if (!c.inDocuments || !c.clearDocumentSelection()) _openFolders(root: true);
         } else {
           _confirmExit();
         }
@@ -471,6 +485,7 @@ class _WorkspaceScreenState extends State<WorkspaceScreen> with WidgetsBindingOb
   void _selectCategory(String value) {
     setState(() {
       openPanel = null;
+      _edgeEntryGroup = null;
       _slideForward = _documentGroups.indexOf(value) >= _documentGroups.indexOf(category ?? 'move');
       presentationActions = false;
       toolChosen = false;
@@ -495,18 +510,32 @@ class _WorkspaceScreenState extends State<WorkspaceScreen> with WidgetsBindingOb
       ? selected : c.lastTool(group));
   }
 
-  void _browseGroup(int direction, bool folders) {
+  String? _neighborGroup(int direction, bool folders) {
     final groups = folders ? _folderGroups : _documentGroups;
     final index = groups.indexOf(folders ? folderCategory : category ?? 'move') + direction;
-    if (index < 0 || index >= groups.length) return;
+    return index < 0 || index >= groups.length ? null : groups[index];
+  }
+
+  void _browseGroup(int direction, bool folders) {
+    final next = _neighborGroup(direction, folders);
+    if (next == null) return;
     setState(() {
       _slideForward = direction > 0;
-      presentationActions = false;
-      toolChosen = false;
-      if (folders) folderCategory = groups[index];
+      _edgeEntryGroup = next;
+      _edgeEntryFromEnd = direction < 0;
+      if (folders) folderCategory = next;
     });
-    if (!folders) c.state('toolCategory', groups[index]);
+    if (!folders) c.state('toolCategory', next);
   }
+
+  List<Widget> _folderTools(double size, String group) => group == 'add' ? [
+    _miniButton('새 폴더', Icons.create_new_folder_outlined, size, () => folderEditor(context, c)),
+    _miniButton('새 파일', Icons.note_add_outlined, size, _newDocument),
+    _miniButton('불러오기', Icons.file_open_outlined, size, _import),
+  ] : [
+    _miniButton('폴더 관리', Icons.grid_view, size, () => _showPanel('manage')),
+    Builder(builder: (context) => _miniButton('정렬', Icons.sort, size, () => _folderSort(context))),
+  ];
 
   Widget _slideToolStrip(Widget child, {required bool side}) => AnimatedSwitcher(
     duration: const Duration(milliseconds: 175),
@@ -529,6 +558,7 @@ class _WorkspaceScreenState extends State<WorkspaceScreen> with WidgetsBindingOb
       if (folders)
         for (final (key, label) in const [('add', '추가'), ('manage', '관리')])
           _miniButton(label, null, _layout.primary, () => setState(() {
+            _edgeEntryGroup = null;
             _slideForward = _folderGroups.indexOf(key) >= _folderGroups.indexOf(folderCategory);
             folderCategory = key;
           }), selected: folderCategory == key, fillWidth: true)
@@ -540,14 +570,17 @@ class _WorkspaceScreenState extends State<WorkspaceScreen> with WidgetsBindingOb
           _miniButton(label, null, _layout.primary, () => _selectCategory(key), selected: category == key, fillWidth: true),
     ];
     final size = _layout.secondary;
-    final secondary = !folders ? _categoryTools(size) : folderCategory == 'add' ? [
-      _miniButton('새 폴더', Icons.create_new_folder_outlined, size, () => folderEditor(context, c)),
-      _miniButton('새 파일', Icons.note_add_outlined, size, _newDocument),
-      _miniButton('불러오기', Icons.file_open_outlined, size, _import),
-    ] : [
-      _miniButton('폴더 관리', Icons.grid_view, size, () => _showPanel('manage')),
-      Builder(builder: (context) => _miniButton('정렬', Icons.sort, size, () => _folderSort(context))),
-    ];
+    final group = folders ? folderCategory : category;
+    final secondary = folders ? _folderTools(size, folderCategory) : _categoryTools(size, category);
+    Widget cell(Widget button) => SizedBox(width: _layout.cell, child: Center(child: button));
+    Widget? edgeTool(int direction) {
+      final adjacent = _neighborGroup(direction, folders);
+      if (adjacent == null) return null;
+      final tools = folders ? _folderTools(size, adjacent) : _categoryTools(size, adjacent);
+      if (tools.isEmpty) return null;
+      final button = direction > 0 ? tools.first : tools.last;
+      return side ? button : cell(button);
+    }
     final special = folders ? const SizedBox.shrink() : _specialTabs(side);
     final scheme = Theme.of(context).colorScheme;
     final shape = RoundedRectangleBorder(borderRadius: BorderRadius.circular(_layout.radius),
@@ -563,6 +596,8 @@ class _WorkspaceScreenState extends State<WorkspaceScreen> with WidgetsBindingOb
           storageKey: PageStorageKey(('vertical-tools', folders ? folderCategory : category)),
           axis: Axis.vertical, onEdge: (direction) => _browseGroup(direction, folders),
           contentWidth: size * secondary.length, children: secondary,
+          edgeTool: edgeTool, cellExtent: size,
+          edgeEntry: _edgeEntryGroup == group, entryFromEnd: _edgeEntryFromEnd,
         ), side: true)));
       final tracks = <Widget>[
         main,
@@ -577,7 +612,6 @@ class _WorkspaceScreenState extends State<WorkspaceScreen> with WidgetsBindingOb
     return Align(alignment: folders ? (c.leftHand ? Alignment.bottomLeft : Alignment.bottomRight) : Alignment.bottomCenter,
       child: LayoutBuilder(builder: (context, box) {
         final width = folders ? math.min(box.maxWidth, _layout.cell * 3) : box.maxWidth;
-        final group = folders ? folderCategory : category;
         return SizedBox(width: width, child: Column(mainAxisSize: MainAxisSize.min, children: [
           special,
           if (secondary.isNotEmpty) ...[
@@ -591,7 +625,9 @@ class _WorkspaceScreenState extends State<WorkspaceScreen> with WidgetsBindingOb
                   storageKey: PageStorageKey(('sub-tools', group)),
                   contentWidth: _layout.cell * secondary.length,
                   onEdge: (direction) => _browseGroup(direction, folders),
-                  children: [for (final button in secondary) SizedBox(width: _layout.cell, child: Center(child: button))],
+                  children: secondary.map(cell).toList(),
+                  edgeTool: edgeTool, cellExtent: _layout.cell,
+                  edgeEntry: _edgeEntryGroup == group, entryFromEnd: _edgeEntryFromEnd,
                 ),
               ), side: false))),
             SizedBox(height: _layout.gap),
@@ -619,7 +655,7 @@ class _WorkspaceScreenState extends State<WorkspaceScreen> with WidgetsBindingOb
     _showPanel('manage');
   }
 
-  List<Widget> _categoryTools(double size) {
+  List<Widget> _categoryTools(double size, String? group) {
     Widget tool(String label, IconData icon, InkTool group) {
       final selected = toolChosen && !c.laser && c.toolGroup(c.tool) == group;
       return _miniButton(label, icon, size, c.locked ? null : () {
@@ -639,13 +675,18 @@ class _WorkspaceScreenState extends State<WorkspaceScreen> with WidgetsBindingOb
         }
       }, selected: c.tool == tool);
     final unlocked = !c.locked;
-    return switch (category) {
+    return switch (group) {
       'move' => [
         select('올가미', Icons.gesture, InkTool.lasso),
         select('사각 선택', Icons.select_all, InkTool.rectangleSelect),
 
       ],
       'text' => [
+        for (final (name, label, icon) in const [
+          ('font', '글꼴', Icons.font_download_outlined), ('size', '크기', Icons.format_size),
+          ('color', '글자색', Icons.format_color_text),
+        ]) TextFieldTapRegion(child: _miniButton(
+          label, icon, size, unlocked ? () => _showPanel('text-style-$name') : null)),
         for (final (key, label, icon) in const [
           ('textBold', '굵게', Icons.format_bold),
           ('textItalic', '기울임', Icons.format_italic),
@@ -653,20 +694,21 @@ class _WorkspaceScreenState extends State<WorkspaceScreen> with WidgetsBindingOb
           ('textStrike', '취소선', Icons.format_strikethrough),
         ]) TextFieldTapRegion(child: _miniButton(label, icon, size,
           unlocked ? () => c.toggleTextSetting(key) : null,
-          selected: (c.inlineText?.atSelection(key) ?? c.settings[key]) == true)),
-        for (final (name, label, icon) in const [
-          ('font', '글꼴', Icons.font_download_outlined), ('size', '크기', Icons.format_size),
-          ('color', '글자색', Icons.format_color_text), ('align', '정렬', Icons.format_align_left),
-          ('paragraph', '줄 간격', Icons.format_line_spacing),
-        ]) TextFieldTapRegion(child: _miniButton(
-          label, icon, size, unlocked ? () => _showPanel('text-style-$name') : null)),
+          selected: c.textValue(key) == true)),
+        TextFieldTapRegion(child: _miniButton('정렬', Icons.format_align_left, size,
+          unlocked ? () => _showPanel('text-style-align') : null)),
         for (final (mode, label, icon) in const [
           ('bullet', '글머리', Icons.format_list_bulleted),
           ('number', '번호', Icons.format_list_numbered),
-          ('indent', '들여쓰기', Icons.format_indent_increase),
-          ('check', '체크리스트', Icons.checklist),
+
         ]) TextFieldTapRegion(child: _miniButton(label, icon, size,
           unlocked && c.inlineText != null ? () => c.inlineText?.toggleLinePrefix(mode) : null)),
+        TextFieldTapRegion(child: _miniButton('줄 간격', Icons.format_line_spacing, size,
+          unlocked ? () => _showPanel('text-style-paragraph') : null)),
+        TextFieldTapRegion(child: _miniButton('들여쓰기', Icons.format_indent_increase, size,
+          unlocked && c.inlineText != null ? () => c.inlineText?.toggleLinePrefix('indent') : null)),
+        TextFieldTapRegion(child: _miniButton('체크리스트', Icons.checklist, size,
+          unlocked && c.inlineText != null ? () => c.inlineText?.toggleLinePrefix('check') : null)),
         _miniButton('글자 인식', Icons.document_scanner_outlined, size, _recognizePage),
       ],
       'ink' => [
@@ -715,19 +757,18 @@ class _WorkspaceScreenState extends State<WorkspaceScreen> with WidgetsBindingOb
       _miniButton(label, icon, _layout.special, onTap, floating: true, selected: selected);
     final group = c.toolGroup(c.tool);
     final options = <Widget>[
-      if (category == 'ink' && c.laser)
+      if (c.laser)
         for (final (value, label, icon) in _laserStyles)
           action(label, icon, () => c.setting('laserStyle', value), selected: (c.settings['laserStyle'] ?? 'tail') == value),
-      if (toolChosen && category == 'ink' && !c.laser && group == InkTool.eraser)
+      if (toolChosen && !c.laser && group == InkTool.eraser)
         for (final (whole, label, icon) in const [
           (true, '획 지우기', Icons.gesture), (false, '영역 지우기', Icons.auto_fix_normal),
         ])
           action(label, icon, () => c.setting('wholeEraser', whole), selected: (c.settings['wholeEraser'] == true) == whole),
       if (toolChosen && !c.laser &&
-          (category == 'ink' && (group == InkTool.pen || group == InkTool.highlighter) ||
-           category == 'insert' && group == InkTool.shape))
+          (group == InkTool.pen || group == InkTool.highlighter || group == InkTool.shape))
         ..._presetTabs(group, side),
-      if (toolChosen && category == 'insert' && group == InkTool.figure) ...[
+      if (toolChosen && group == InkTool.figure) ...[
         if (Platform.isAndroid) action('촬영', Icons.photo_camera_outlined, () => _insertImage(camera: true)),
         action('갤러리', Icons.photo_library_outlined, () => _insertImage(gallery: true)),
         action('그림 파일', Icons.add_photo_alternate_outlined, _insertImage),
@@ -744,7 +785,7 @@ class _WorkspaceScreenState extends State<WorkspaceScreen> with WidgetsBindingOb
     return Padding(
       padding: side ? EdgeInsets.zero : EdgeInsets.only(bottom: _layout.specialGap),
       child: SingleChildScrollView(
-        key: PageStorageKey(('special', category, group, c.laser)),
+        key: PageStorageKey(('special', group, c.laser)),
         physics: null,
         scrollDirection: side ? Axis.vertical : Axis.horizontal,
         child: Flex(direction: side ? Axis.vertical : Axis.horizontal, mainAxisSize: MainAxisSize.min,
@@ -910,7 +951,7 @@ class _WorkspaceScreenState extends State<WorkspaceScreen> with WidgetsBindingOb
   }
 
   Widget _textStylePanel(String mode) {
-    final family = c.settings['fontFamily'] as String? ?? '';
+    final family = c.textValue('fontFamily') as String? ?? '';
     final families = <String, String>{
       '': '시스템 기본',
       if (family.isNotEmpty) family: family,
@@ -924,25 +965,29 @@ class _WorkspaceScreenState extends State<WorkspaceScreen> with WidgetsBindingOb
       'font' => '글꼴', 'size' => '글자 크기', 'color' => '글자색',
       'align' => '정렬', _ => '줄 간격',
     }, Column(children: [
-      if (mode == 'font') DropdownButtonFormField<String>(initialValue: family, isExpanded: true,
-        decoration: const InputDecoration(labelText: '글꼴'),
-        items: [for (final entry in families.entries)
-          DropdownMenuItem(value: entry.key,
-            child: Text('${entry.value} · 안녕하세요, 282Hz입니다', maxLines: 1, overflow: TextOverflow.ellipsis,
-              style: TextStyle(fontFamily: entry.key.isEmpty ? null : entry.key)))],
-        onChanged: (value) => c.textSetting('fontFamily', value?.isEmpty == true ? null : value)),
-      if (mode == 'size') _slider('크기', number(c.settings['textSize'], 18), 8, 72,
+      if (mode == 'font')
+        for (final entry in families.entries)
+          ListTile(
+            title: Text(entry.value),
+            subtitle: Text('안녕하세요, 282Hz입니다',
+              style: TextStyle(fontFamily: entry.key.isEmpty ? null : entry.key)),
+            selected: family == entry.key,
+            trailing: family == entry.key ? const Icon(Icons.check) : null,
+            onTap: () => c.textSetting('fontFamily', entry.key.isEmpty ? null : entry.key),
+          ),
+      if (mode == 'size') _slider('크기', number(c.textValue('textSize'), 18), 8, 72,
         (value) => c.textSetting('textSize', value), unit: 'pt'),
-      if (mode == 'color') _swatches(_inkColors, c.settings['textColor'] as int? ?? c.color,
+      if (mode == 'color') _swatches(_inkColors, c.textValue('textColor') as int? ?? c.color,
         (value) => c.textSetting('textColor', value)),
-      if (mode == 'color') _segments('배경', 0, const [(0, '없음'), (0x66f2d34f, '강조색')],
+      if (mode == 'color') _segments('배경',
+        c.textValue('textBackground') as int? ?? 0, const [(0, '없음'), (0x66f2d34f, '강조색')],
         (value) => c.textSetting('textBackground', value)),
-      if (mode == 'align') _segments('정렬', c.settings['textAlign'] as String? ?? 'left',
+      if (mode == 'align') _segments('정렬', c.textValue('textAlign') as String? ?? 'left',
         const [('left', '왼쪽'), ('center', '가운데'), ('right', '오른쪽')],
-        (value) => c.setting('textAlign', value)),
-      if (mode == 'paragraph') _segments('줄 간격', number(c.settings['textLineHeight'], 1.35),
+        (value) => c.textSetting('textAlign', value)),
+      if (mode == 'paragraph') _segments('줄 간격', number(c.textValue('textLineHeight'), 1.35),
         const [(1.15, '좁게'), (1.35, '보통'), (1.6, '넓게')],
-        (value) => c.setting('textLineHeight', value)),
+        (value) => c.textSetting('textLineHeight', value)),
     ])));
   }
 
@@ -1085,7 +1130,7 @@ class _WorkspaceScreenState extends State<WorkspaceScreen> with WidgetsBindingOb
             _miniButton(label, icon, 52, () => c.setting('shape', value), selected: c.shape == value),
         ])),
         if (pen || highlight)
-          _InkSample(controller: c, tool: c.tool, color: Color(c.color), width: c.width, pressure: pressure,
+          _InkSample(key: ValueKey(highlight), controller: c, tool: c.tool, color: Color(c.color), width: c.width, pressure: pressure,
             opacity: number(c.settings['highlightOpacity'], .4)),
         if (shape) SizedBox(height: 90, child: CustomPaint(painter: _ShapeSample(
           PageObject(kind: 'shape', shape: c.shape, width: c.shape == 'rectangle' ? 72 : 42, height: 42,
@@ -1782,11 +1827,15 @@ class _OpacityTrack extends CustomPainter {
 
 class _HorizontalToolStrip extends StatefulWidget {
   const _HorizontalToolStrip({super.key, required this.storageKey, required this.contentWidth,
-    required this.children, required this.onEdge, this.axis = Axis.horizontal});
+    required this.children, required this.onEdge, required this.edgeTool, required this.cellExtent,
+    required this.edgeEntry, required this.entryFromEnd, this.axis = Axis.horizontal});
   final PageStorageKey storageKey;
   final double contentWidth;
   final Axis axis;
   final ValueChanged<int> onEdge;
+  final Widget? Function(int) edgeTool;
+  final double cellExtent;
+  final bool edgeEntry, entryFromEnd;
   final List<Widget> children;
 
   @override
@@ -1794,7 +1843,17 @@ class _HorizontalToolStrip extends StatefulWidget {
 }
 
 class _HorizontalToolStripState extends State<_HorizontalToolStrip> {
-  final scroll = ScrollController();
+  late final scroll = ScrollController(keepScrollOffset: !widget.edgeEntry);
+
+  @override
+  void initState() {
+    super.initState();
+    if (widget.edgeEntry && widget.entryFromEnd) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted && scroll.hasClients) scroll.jumpTo(scroll.position.maxScrollExtent);
+      });
+    }
+  }
 
   @override
   void dispose() {
@@ -1811,13 +1870,16 @@ class _HorizontalToolStripState extends State<_HorizontalToolStrip> {
       onNotification: (event) {
         if (event.depth != 0) return false;
         if (event is OverscrollNotification && event.dragDetails != null) {
-          if (_edge.sign != event.overscroll.sign) _edge = 0;
-          _edge += event.overscroll;
-        } else if (event is ScrollUpdateNotification && event.dragDetails != null) {
-          _edge = 0;
-        } else if (event is ScrollEndNotification) {
+          final direction = event.overscroll.sign.toInt();
+          if (widget.edgeTool(direction) != null) setState(() {
+            if (_edge.sign != event.overscroll.sign) _edge = 0;
+            _edge += event.overscroll;
+          });
+        } else if (event is ScrollUpdateNotification && event.dragDetails != null && _edge != 0) {
+          setState(() => _edge = 0);
+        } else if (event is ScrollEndNotification && _edge != 0) {
           final distance = _edge;
-          _edge = 0;
+          setState(() => _edge = 0);
           if (distance.abs() >= 36) widget.onEdge(distance.sign.toInt());
         }
         return false;
@@ -1831,9 +1893,17 @@ class _HorizontalToolStripState extends State<_HorizontalToolStrip> {
           : Column(children: widget.children),
       ),
     );
-    if (!horizontal || widget.contentWidth <= viewport) return child;
-    return Stack(children: [
-      child,
+    final reveal = _edge.clamp(-widget.cellExtent, widget.cellExtent);
+    final incoming = reveal == 0 ? null : widget.edgeTool(reveal.sign.toInt());
+    return ClipRect(child: Stack(children: [
+      Transform.translate(offset: horizontal ? Offset(-reveal, 0) : Offset(0, -reveal), child: child),
+      if (incoming != null)
+        Positioned(
+          left: horizontal ? (reveal > 0 ? viewport - reveal : -widget.cellExtent - reveal) : 0,
+          top: horizontal ? 0 : (reveal > 0 ? viewport - reveal : -widget.cellExtent - reveal),
+          child: ExcludeSemantics(child: IgnorePointer(child: incoming)),
+        ),
+      if (horizontal && widget.contentWidth > viewport)
       Positioned.fill(child: IgnorePointer(child: ListenableBuilder(listenable: scroll,
         builder: (context, _) {
           final before = scroll.positions.length == 1 ? scroll.position.pixels : 0.0;
@@ -1852,13 +1922,13 @@ class _HorizontalToolStripState extends State<_HorizontalToolStrip> {
           );
         },
       ))),
-    ]);
+    ]));
   });
 
 }
 
 class _InkSample extends StatefulWidget {
-  const _InkSample({required this.controller, required this.tool, required this.color,
+  const _InkSample({super.key, required this.controller, required this.tool, required this.color,
     required this.width, required this.pressure, required this.opacity});
   final WorkspaceController controller;
   final InkTool tool;

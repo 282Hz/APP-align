@@ -42,7 +42,8 @@ class _PageSurfaceState extends State<PageSurface> with TickerProviderStateMixin
     }
   }
   List<InkPoint> points=[];
-  final selected=<String>{};
+  late final selected = widget.thumbnail || widget.presenting || widget.readOnly
+      ? <String>{} : c.selectionFor(widget.documentId, widget.pageId);
   final _inlineText = DocumentTextController();
   final _inlineFocus = FocusNode();
   final _inlineKey = GlobalKey();
@@ -147,23 +148,22 @@ class _PageSurfaceState extends State<PageSurface> with TickerProviderStateMixin
               focusNode: _inlineFocus, controller: _inlineText,
               minLines: 1, maxLines: 8,
               keyboardType: TextInputType.multiline,
-              textAlign: switch (c.settings['textAlign']) {
-                'center' => TextAlign.center, 'right' => TextAlign.right, _ => TextAlign.left,
-              },
+              textAlign: documentTextAlign(_inlineText.base['textAlign'] as String? ?? 'left'),
               style: TextStyle(
-                fontFamily: c.settings['fontFamily'] as String? ?? editing.fontFamily,
-                color: Color(c.settings['textColor'] as int? ?? editing.color),
-                backgroundColor: switch (c.settings['textBackground'] as int? ?? editing.textBackground) {
+                fontFamily: _inlineText.base['fontFamily'] as String?,
+                fontFamilyFallback: const ['Malgun Gothic', 'Noto Sans CJK KR'],
+                color: Color(_inlineText.base['textColor'] as int? ?? editing.color),
+                backgroundColor: switch (_inlineText.base['textBackground']) {
                   final int color => Color(color),
-                  null => null,
+                  _ => null,
                 },
-                fontSize: number(c.settings['textSize'], editing.fontSize) * scale,
-                height: number(c.settings['textLineHeight'], editing.lineHeight),
-                fontWeight: (c.settings['textBold'] as bool? ?? editing.bold) ? FontWeight.bold : FontWeight.normal,
-                fontStyle: (c.settings['textItalic'] as bool? ?? editing.italic) ? FontStyle.italic : FontStyle.normal,
+                fontSize: number(_inlineText.base['textSize'], editing.fontSize) * scale,
+                height: number(_inlineText.base['textLineHeight'], editing.lineHeight),
+                fontWeight: _inlineText.base['textBold'] == true ? FontWeight.bold : FontWeight.normal,
+                fontStyle: _inlineText.base['textItalic'] == true ? FontStyle.italic : FontStyle.normal,
                 decoration: TextDecoration.combine([
-                  if ((c.settings['textUnderline'] as bool? ?? editing.underline)) TextDecoration.underline,
-                  if ((c.settings['textStrike'] as bool? ?? editing.strike)) TextDecoration.lineThrough,
+                  if (_inlineText.base['textUnderline'] == true) TextDecoration.underline,
+                  if (_inlineText.base['textStrike'] == true) TextDecoration.lineThrough,
                 ]),
               ),
               decoration: const InputDecoration(border: InputBorder.none, isCollapsed: true,
@@ -222,8 +222,12 @@ class _PageSurfaceState extends State<PageSurface> with TickerProviderStateMixin
     }
     else if(tool==InkTool.text){pointer=null;_newText(start!);}
     else if(tool==InkTool.lasso||tool==InkTool.rectangleSelect){
-      final hit=page.objects.reversed.where((o)=>o.rect.inflate(5).contains(start!)).firstOrNull;
-      final stroke=page.strokes.reversed.where((s)=>s.bounds.inflate(5).contains(start!)).firstOrNull;
+      final hit = page.objects.reversed.where((object) =>
+        object.kind != 'mask' && (!c.hideInk || !object.annotation) &&
+        InkPainter.objectSelectionPath(object).contains(start!)).firstOrNull;
+      final stroke = c.hideInk ? null : page.strokes.reversed.where((stroke) =>
+        stroke.bounds.inflate(stroke.width * 1.5 + 5).contains(start!) &&
+        InkPainter.strokeSelectionPath(stroke).contains(start!)).firstOrNull;
       if(hit!=null){if(!selected.contains(hit.id)){selected.clear();selected.add(hit.id);
         if(hit.groupId!=null)selected.addAll(page.objects.where((o)=>o.groupId==hit.groupId).map((o)=>o.id));}c.checkpoint(widget.documentId);}
       else if(stroke!=null){if(!selected.contains(stroke.id)){selected.clear();selected.add(stroke.id);if(stroke.groupId!=null){selected.addAll(page.strokes.where((s)=>s.groupId==stroke.groupId).map((s)=>s.id));selected.addAll(page.objects.where((o)=>o.groupId==stroke.groupId).map((o)=>o.id));}}c.checkpoint(widget.documentId);}
@@ -373,19 +377,22 @@ class _PageSurfaceState extends State<PageSurface> with TickerProviderStateMixin
       eraseRestore = null;
     }
     else if((c.tool==InkTool.lasso||c.tool==InkTool.rectangleSelect)&&points.length>2){
-      final rect=Rect.fromPoints(points.first.offset,points.last.offset);
-      bool contains(Offset p)=>c.tool==InkTool.rectangleSelect?rect.contains(p):InkEngine.polygonContains(points.map((p)=>p.offset).toList(),p);
-      final partial = c.settings['includePartialSelection'] != false;
-      bool includesObject(PageObject object) {
-        final bounds = object.rect;
-        final corners = [bounds.topLeft, bounds.topRight, bounds.bottomLeft, bounds.bottomRight];
-        return partial ? contains(bounds.center) || corners.any(contains) ||
-            points.any((p) => bounds.contains(p.offset)) : corners.every(contains);
+      final area = Path();
+      if (c.tool == InkTool.rectangleSelect) {
+        area.addRect(Rect.fromPoints(points.first.offset, points.last.offset));
+      } else {
+        area.addPolygon([for (final point in points) point.offset], true);
       }
-      selected.addAll(page.objects.where(includesObject).map((o) => o.id));
-      selected.addAll(page.strokes.where((s) => partial
-        ? s.points.any((p) => contains(p.offset))
-        : s.points.isNotEmpty && s.points.every((p) => contains(p.offset))).map((s) => s.id));
+      final partial = c.settings['includePartialSelection'] != false;
+      selected.addAll(page.objects.where((object) =>
+        object.kind != 'mask' && (!c.hideInk || !object.annotation) &&
+        InkPainter.matchesSelection(area, InkPainter.objectSelectionPath(object), partial: partial),
+      ).map((object) => object.id));
+      if (!c.hideInk) {
+        selected.addAll(page.strokes.where((stroke) =>
+          InkPainter.matchesSelection(area, InkPainter.strokeSelectionPath(stroke), partial: partial),
+        ).map((stroke) => stroke.id));
+      }
     }else if(c.tool==InkTool.shape&&start!=null&&last!=null){
       _placeShape(start!, last!);
     }else if(c.tool==InkTool.figure&&start!=null&&last!=null){
@@ -716,7 +723,7 @@ class _PageSurfaceState extends State<PageSurface> with TickerProviderStateMixin
       width: width, height: 80, annotation: true, color: c.color,
     );
     c.commitInlineText?.call();
-    _inlineText.load(object);
+    _inlineText.load(object, defaults: previous == null ? c.settings : null);
     c.inlineText = _inlineText;
     c.commitInlineText = _commitInlineEditor;
     setState(() { _inlineObject = object; _inlineNew = previous == null; });
@@ -755,16 +762,16 @@ class _PageSurfaceState extends State<PageSurface> with TickerProviderStateMixin
       object
         ..text = value
         ..textRuns = List.of(_inlineText.runs)
-        ..fontSize = number(c.settings['textSize'], object.fontSize)
-        ..lineHeight = number(c.settings['textLineHeight'], object.lineHeight)
-        ..fontFamily = c.settings['fontFamily'] as String? ?? object.fontFamily
-        ..color = c.settings['textColor'] as int? ?? object.color
-        ..textBackground = c.settings['textBackground'] as int? ?? object.textBackground
-        ..align = c.settings['textAlign'] as String? ?? object.align
-        ..bold = c.settings['textBold'] as bool? ?? object.bold
-        ..italic = c.settings['textItalic'] as bool? ?? object.italic
-        ..underline = c.settings['textUnderline'] as bool? ?? object.underline
-        ..strike = c.settings['textStrike'] as bool? ?? object.strike;
+        ..fontSize = number(_inlineText.base['textSize'], object.fontSize)
+        ..lineHeight = number(_inlineText.base['textLineHeight'], object.lineHeight)
+        ..fontFamily = _inlineText.base['fontFamily'] as String?
+        ..color = _inlineText.base['textColor'] as int? ?? object.color
+        ..textBackground = _inlineText.base['textBackground'] as int?
+        ..align = _inlineText.base['textAlign'] as String? ?? object.align
+        ..bold = _inlineText.base['textBold'] == true
+        ..italic = _inlineText.base['textItalic'] == true
+        ..underline = _inlineText.base['textUnderline'] == true
+        ..strike = _inlineText.base['textStrike'] == true;
       final layout = TextPainter(
         text: documentTextSpan(object.text, object.textRuns, documentTextStyle(object)),
         textDirection: TextDirection.ltr,
@@ -1140,19 +1147,91 @@ class InkPainter extends CustomPainter {
     if(stroke.points.length==1){canvas.drawCircle(stroke.points.first.offset,stroke.width/2,pen..style=PaintingStyle.fill);return;}
     for(var i=1;i<stroke.points.length;i++){
       final a=stroke.points[i-1],b=stroke.points[i];
-      final factor=switch(stroke.tool){InkTool.fountain=>.35+b.p*1.3,InkTool.brush=>.2+b.p*2.2,
-        InkTool.pencil=>.45+b.p*.65,InkTool.crayon=>.8+b.tilt*.35,_=>1.0};
-      final pressure = stroke.pressure;
-      final dynamicWidth = switch (pressure) {
-        null => factor, 0 => 1.0, 1 => 1 + (factor - 1) * .6,
-        2 => stroke.tool == InkTool.pen ? .45 + b.p * 1.1 : factor,
-        _ => (1 + ((stroke.tool == InkTool.pen ? .45 + b.p * 1.1 : factor) - 1) * 1.35).clamp(.18, 3),
-      };
-      canvas.drawLine(a.offset,b.offset,pen..strokeWidth=stroke.width*dynamicWidth);
+      canvas.drawLine(a.offset,b.offset,pen..strokeWidth=_strokeWidth(stroke,b));
       if(stroke.tool==InkTool.crayon){final noise=Paint()..color=Colors.white.withValues(alpha:.25)..strokeWidth=.25;
         canvas.drawLine(a.offset+const Offset(.7,.5),b.offset+const Offset(.7,.5),noise);}
     }
   }
+  static double _strokeWidth(InkStroke stroke, InkPoint b) {
+    if (stroke.tool == InkTool.highlighter || stroke.tool == InkTool.underline) return stroke.width;
+    final factor=switch(stroke.tool){InkTool.fountain=>.35+b.p*1.3,InkTool.brush=>.2+b.p*2.2,
+      InkTool.pencil=>.45+b.p*.65,InkTool.crayon=>.8+b.tilt*.35,_=>1.0};
+    final pressure = stroke.pressure;
+    final dynamicWidth = switch (pressure) {
+      null => factor, 0 => 1.0, 1 => 1 + (factor - 1) * .6,
+      2 => stroke.tool == InkTool.pen ? .45 + b.p * 1.1 : factor,
+      _ => (1 + ((stroke.tool == InkTool.pen ? .45 + b.p * 1.1 : factor) - 1) * 1.35).clamp(.18, 3),
+    };
+    return stroke.width * dynamicWidth;
+  }
+
+  static void _addSegment(Path path, Offset from, Offset to, double width,
+      {required bool round}) {
+    final length = (to - from).distance;
+    final r = width / 2;
+    if (length == 0) {
+      path.addOval(Rect.fromCircle(center: from, radius: r));
+      return;
+    }
+    final bounds = Rect.fromLTRB(-r, -r, length + r, r);
+    final local = Path();
+    if (round) {
+      local.addRRect(RRect.fromRectAndRadius(bounds, Radius.circular(r)));
+    } else {
+      local.addRect(bounds);
+    }
+    final matrix = Matrix4.identity()
+      ..translateByDouble(from.dx, from.dy, 0, 1)
+      ..rotateZ((to - from).direction);
+    path.addPath(local, Offset.zero, matrix4: matrix.storage);
+  }
+
+  static Path strokeSelectionPath(InkStroke stroke) {
+    final path = Path();
+    if (stroke.points.length == 1) {
+      path.addOval(Rect.fromCircle(center: stroke.points.single.offset, radius: stroke.width / 2));
+    }
+    for (var i = 1; i < stroke.points.length; i++) {
+      _addSegment(path, stroke.points[i - 1].offset, stroke.points[i].offset,
+        _strokeWidth(stroke, stroke.points[i]), round: stroke.tool != InkTool.highlighter);
+    }
+    return path;
+  }
+
+  static Path objectSelectionPath(PageObject object) {
+    var path = Path();
+    if (object.kind != 'shape') {
+      path.addRect(Offset.zero & (object.kind == 'memo' && object.collapsed
+          ? const Size(22, 22) : Size(object.width, object.height)));
+    } else {
+      final outline = _shapePath(object);
+      if (object.shape == 'line' || object.shape == 'arrow') {
+        for (final segment in outline.computeMetrics()) {
+          final start = segment.getTangentForOffset(0);
+          final end = segment.getTangentForOffset(segment.length);
+          if (start != null && end != null) {
+            _addSegment(path, start.position, end.position, object.lineWidth, round: false);
+          }
+        }
+      } else {
+        path = outline;
+      }
+    }
+    final matrix = Matrix4.identity()
+      ..translateByDouble(object.rect.center.dx, object.rect.center.dy, 0, 1)
+      ..rotateZ(object.rotation)
+      ..translateByDouble(-object.width / 2, -object.height / 2, 0, 1);
+    return path.transform(matrix.storage);
+  }
+
+  static bool matchesSelection(Path area, Path target, {required bool partial}) {
+    final targetBounds = target.getBounds();
+    if (targetBounds.isEmpty || !area.getBounds().overlaps(targetBounds)) return false;
+    final result = Path.combine(partial ? PathOperation.intersect : PathOperation.difference,
+      partial ? area : target, partial ? target : area);
+    return result.getBounds().isEmpty != partial;
+  }
+
   static List<Offset> shapeVertices(PageObject object) {
     if (object.vertices.isNotEmpty) {
       return [for (final v in object.vertices) Offset(v.dx * object.width, v.dy * object.height)];
@@ -1173,7 +1252,7 @@ class InkPainter extends CustomPainter {
     });
   }
 
-  static void drawShape(Canvas canvas, PageObject object) {
+  static Path _shapePath(PageObject object) {
     final path = Path();
     final line = object.shape == 'line' || object.shape == 'arrow';
     if (object.shape == 'circle' || object.shape == 'ellipse') {
@@ -1205,6 +1284,12 @@ class InkPainter extends CustomPainter {
         path.close();
       }
     }
+    return path;
+  }
+
+  static void drawShape(Canvas canvas, PageObject object) {
+    final path = _shapePath(object);
+    final line = object.shape == 'line' || object.shape == 'arrow';
     if (!line && object.fillColor != null) canvas.drawPath(path, Paint()..color = Color(object.fillColor!));
     final paint = Paint()..color = Color(object.color)..strokeWidth = object.lineWidth..style = PaintingStyle.stroke;
     if (object.lineStyle == 'solid') {

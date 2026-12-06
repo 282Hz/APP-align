@@ -507,6 +507,29 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  test('switching tabs restores the active tool and page selection', () {
+    final c = fixture(documents: true);
+    addTearDown(c.dispose);
+    final first = c.active!;
+    final page = first.pages.first;
+    c.setTool(InkTool.highlighter);
+    c.setting('color', 0xffafc153);
+    c.state('toolCategory', 'ink');
+    c.selectionFor(first.id, page.id).add(page.strokes.single.id);
+    final second = c.addDocument('Second');
+    c.setTool(InkTool.shape);
+    c.state('toolCategory', 'insert');
+    expect(c.selectionFor(second.id, second.pages.first.id), isEmpty);
+    c.openDocument(first.id);
+    expect(c.tool, InkTool.highlighter);
+    expect(c.color, 0xffafc153);
+    expect(c.session['toolCategory'], 'ink');
+    expect(c.selectionFor(first.id, page.id), {page.strokes.single.id});
+    c.openDocument(second.id);
+    expect(c.tool, InkTool.shape);
+    expect(c.session['toolCategory'], 'insert');
+  });
+
   testWidgets('system back preserves open files before requesting exit', (tester) async {
     final c = fixture(documents: true);
     addTearDown(c.dispose);
@@ -538,9 +561,18 @@ void main() {
     await tester.tap(find.byTooltip('펜'));
     await tester.pumpAndSettle();
     final heldTool = c.tool;
-    await tester.drag(find.byKey(const ValueKey('secondary-dock')), const Offset(-136, 0));
+    final dock = find.byKey(const ValueKey('secondary-dock'));
+    final firstDrag = await tester.startGesture(tester.getCenter(dock));
+    await firstDrag.moveBy(const Offset(-20, 0));
+    await firstDrag.moveBy(const Offset(-65, 0));
+    await tester.pump();
+    expect(c.session['toolCategory'], 'ink');
+    expect(find.byTooltip('메모'), findsOneWidget);
+    await captureReview(tester, '00-phone-tool-edge');
+    await firstDrag.up();
     await tester.pumpAndSettle();
     expect(find.byTooltip('수식').hitTestable(), findsOneWidget);
+    expect(find.byTooltip('도구 설정').hitTestable(), findsOneWidget);
     expect(c.tool, heldTool);
     expect(tester.takeException(), isNull);
   });
@@ -568,7 +600,14 @@ void main() {
     }
 
     await tap('필기');
-    await openTool('펜', 'design-pen-settings');
+    await openTool('펜', '00-pen-settings-empty');
+    final trial = await tester.startGesture(tester.getCenter(find.text('시험 필기')));
+    await trial.moveBy(const Offset(18, -8));
+    await trial.moveBy(const Offset(22, 15));
+    await trial.up();
+    await tester.pumpAndSettle();
+    expect((c.settings['penTrialStrokes'] as List).single, hasLength(3));
+    await captureReview(tester, '00-pen-settings-drawn');
     await tester.tap(find.text('필압에 따라'));
     await tester.pumpAndSettle();
     expect(c.settings['penPressure'], 2);

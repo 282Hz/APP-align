@@ -41,6 +41,9 @@ void main() {
       expect(preview,isNotNull);
       expect(img.decodePng(preview!)!.width,300);
       pages.single.objects.add(PageObject(text:'Editable note',x:40,y:220));
+      pages.single.objects.add(PageObject(text: 'Styled note', x: 40, y: 280,
+        textRuns: const [DocumentTextRun(0, 6, {'textBold': true, 'textColor': 0xff315f8a})]));
+
       pages.single.strokes.add(
         InkStroke(
           tool: InkTool.pen,
