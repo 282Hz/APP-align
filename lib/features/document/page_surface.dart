@@ -603,7 +603,7 @@ class _PageSurfaceState extends State<PageSurface> with TickerProviderStateMixin
       if (!mounted || c.locked ||
           c.data.documents[widget.documentId]?.pages.contains(originalPage) != true ||
           !originalPage.objects.contains(object)) return;
-      final scale = math.min(1.0, math.min(
+      final scale = math.min(object.fontSize / equationFontSize, math.min(
           originalPage.width * .95 / result.size.width,
           originalPage.height * .95 / result.size.height));
       final width = result.size.width * scale;
@@ -612,6 +612,7 @@ class _PageSurfaceState extends State<PageSurface> with TickerProviderStateMixin
         object
           ..text = result.source
           ..asset = asset
+          ..fontSize = equationFontSize * scale
           ..width = width
           ..height = height
           ..x = object.x.clamp(0.0, originalPage.width - width).toDouble()
@@ -850,7 +851,7 @@ class _PageSurfaceState extends State<PageSurface> with TickerProviderStateMixin
         final all=page.objects.where((o)=>selected.contains(o.id)).map((o)=>o.rect).toList()..addAll(page.strokes.where((s)=>selected.contains(s.id)).map((s)=>s.bounds));
         if(all.isNotEmpty){final center=all.reduce((a,b)=>a.expandToInclude(b)).center;
           Offset transform(Offset p){final d=(p-center)*factor;return center+Offset(d.dx*math.cos(angle)-d.dy*math.sin(angle),d.dx*math.sin(angle)+d.dy*math.cos(angle));}
-          for(final o in page.objects.where((o)=>selected.contains(o.id))){final v=transform(o.rect.center);o.width*=factor;o.height*=factor;o.x=v.dx-o.width/2;o.y=v.dy-o.height/2;o.rotation+=angle;if(o.kind=='text')o.fontSize=fontSize;}
+          for(final o in page.objects.where((o)=>selected.contains(o.id))){final v=transform(o.rect.center);o.width*=factor;o.height*=factor;o.x=v.dx-o.width/2;o.y=v.dy-o.height/2;o.rotation+=angle;if(o.kind=='text')o.fontSize=fontSize;else if(o.kind=='equation')o.fontSize*=factor;}
           for(final s in page.strokes.where((s)=>selected.contains(s.id))){s.points=s.points.map((p){final v=transform(p.offset);return InkPoint(v.dx,v.dy,p.p,p.t,p.tilt);}).toList();s.width*=factor;}}
         c.changed();Navigator.pop(ctx);},child:const Text('적용'))])));
   }

@@ -10,6 +10,8 @@ import 'package:flutter_math_fork/flutter_math.dart';
 import '../../core/equation_input.dart';
 import '../../widgets/panels.dart';
 
+const equationFontSize = 24.0;
+
 typedef EquationResult = ({String source, Uint8List png, Size size});
 
 Future<EquationResult?> editEquation(
@@ -97,7 +99,7 @@ class _EquationEditorState extends State<_EquationEditor> {
       final preview = Math.tex(
         tex,
         textScaleFactor: 1,
-        textStyle: TextStyle(color: widget.ink, fontSize: 24),
+        textStyle: TextStyle(color: widget.ink, fontSize: equationFontSize),
         onErrorFallback: (_) => const SizedBox.shrink(),
       );
       if (preview.parseError != null) {
@@ -173,12 +175,18 @@ class _EquationEditorState extends State<_EquationEditor> {
   }
 
   Future<void> _save() async {
-    final boundary = _captureKey.currentContext?.findRenderObject();
-    if (boundary is! RenderRepaintBoundary || boundary.size.isEmpty) return;
-    if (boundary.size.width < 4 || boundary.size.height < 5) return;
+    if (_saving) return;
     final resultSource = _input.text.trim();
     setState(() => _saving = true);
     try {
+      await WidgetsBinding.instance.endOfFrame;
+      if (!mounted || ModalRoute.of(context)?.isCurrent != true) return;
+      final boundary = _captureKey.currentContext?.findRenderObject();
+      if (boundary is! RenderRepaintBoundary || boundary.size.width <= 4 ||
+          boundary.size.height <= 4) {
+        setState(() => _error = '미리 볼 수 있는 수식을 입력해 주세요.');
+        return;
+      }
       final size = boundary.size;
       final ratio = math.min(4.0, math.min(
         4096 / size.longestSide,

@@ -1105,7 +1105,7 @@ class _WorkspaceScreenState extends State<WorkspaceScreen> with WidgetsBindingOb
       c.mutatePage((p) => p.objects.add(PageObject(
         kind: 'equation', text: result.source, asset: asset,
         x: rect.left, y: rect.top, width: rect.width, height: rect.height,
-        color: ink.toARGB32(), annotation: true,
+        color: ink.toARGB32(), fontSize: equationFontSize * scale, annotation: true,
       )), documentId: document.id, pageId: page.id);
       c.setTool(InkTool.lasso);
     });

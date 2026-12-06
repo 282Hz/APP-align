@@ -75,6 +75,33 @@ void main() {
     await tester.tap(find.byTooltip('닫기'));
     await tester.pumpAndSettle();
     expect(controller.page!.objects, isEmpty);
+
+    await tester.tap(equation);
+    await tester.pumpAndSettle();
+    const source = r'\frac{m}{V}';
+    await tester.enterText(find.byType(TextField), source);
+    await tester.pumpAndSettle();
+    await tester.tap(find.widgetWithText(FilledButton, '삽입'));
+    final deadline = DateTime.now().add(const Duration(seconds: 8));
+    while (controller.page!.objects.isEmpty && DateTime.now().isBefore(deadline)) {
+      await tester.pump(const Duration(milliseconds: 24));
+      await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 24)));
+    }
+    await tester.pumpAndSettle();
+    final saved = controller.page!.objects.single;
+    expect(saved.kind, 'equation');
+    expect(saved.text, source);
+    expect(saved.hasRasterAppearance, isTrue);
+    expect(File(LocalStore(folder).blobPath(saved.asset!)).lengthSync(), greaterThan(8));
+    final restored = NotePage.fromJson(controller.page!.toJson()).objects.single;
+    expect(restored.text, source);
+    expect(restored.asset, saved.asset);
+    controller.undo();
+    await tester.pumpAndSettle();
+    expect(controller.page!.objects, isEmpty);
+    controller.redo();
+    await tester.pumpAndSettle();
+    expect(controller.page!.objects.single.text, source);
     expect(tester.takeException(), isNull);
   });
 }
