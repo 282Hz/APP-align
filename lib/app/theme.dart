@@ -45,10 +45,52 @@ ThemeData alignTheme(bool dark) {
       'Noto Sans CJK KR',
       'sans-serif',
     ],
+    textTheme: TextTheme(
+      bodyMedium: TextStyle(fontSize: 14, color: scheme.onSurface),
+      bodySmall: TextStyle(fontSize: 12, color: scheme.onSurfaceVariant),
+      titleMedium: TextStyle(
+        fontSize: 16,
+        fontWeight: FontWeight.w600,
+        color: scheme.onSurface,
+      ),
+    ),
+    listTileTheme: ListTileThemeData(
+      dense: true,
+      minTileHeight: 48,
+      titleTextStyle: TextStyle(
+        fontSize: 14,
+        fontWeight: FontWeight.w400,
+        color: scheme.onSurface,
+      ),
+    ),
+    dividerTheme: DividerThemeData(
+      color: scheme.outlineVariant,
+      thickness: .6,
+      space: 1,
+    ),
+    dialogTheme: DialogThemeData(
+      backgroundColor: scheme.surface,
+      surfaceTintColor: Colors.transparent,
+      titleTextStyle: TextStyle(
+        fontSize: 17,
+        color: scheme.onSurface,
+        fontWeight: FontWeight.w600,
+      ),
+      contentTextStyle: TextStyle(fontSize: 13, color: scheme.onSurface),
+    ),
+    switchTheme: SwitchThemeData(
+      materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+      thumbIcon: WidgetStateProperty.all(const Icon(Icons.circle, size: 14)),
+    ),
     appBarTheme: AppBarTheme(
       backgroundColor: scheme.surface,
       surfaceTintColor: Colors.transparent,
-      toolbarHeight: 56,
+      toolbarHeight: 50,
+      titleTextStyle: TextStyle(
+        fontSize: 18,
+        fontWeight: FontWeight.w600,
+        color: scheme.onSurface,
+      ),
     ),
     iconButtonTheme: IconButtonThemeData(
       style: IconButton.styleFrom(

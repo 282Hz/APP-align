@@ -29,7 +29,16 @@ class TransferService {
   Future<List<({String name, Uint8List bytes})>> pickFiles() async {
     final result = await FilePicker.pickFiles(
       type: FileType.custom,
-      allowedExtensions: ['pdf', 'pptx', 'png', 'jpg', 'jpeg', 'txt', 'zip', 'align'],
+      allowedExtensions: [
+        'pdf',
+        'pptx',
+        'png',
+        'jpg',
+        'jpeg',
+        'txt',
+        'zip',
+        'align',
+      ],
     );
     if (result.isEmpty) return [];
     final files = <({String name, Uint8List bytes})>[];
@@ -55,7 +64,15 @@ class TransferService {
       final archive = safeZip(bytes);
       for (final f in archive.files.where((f) => f.isFile)) {
         final extension = f.name.split('.').last.toLowerCase();
-        if (['pdf', 'pptx', 'png', 'jpg', 'jpeg', 'txt', 'align'].contains(extension))
+        if ([
+          'pdf',
+          'pptx',
+          'png',
+          'jpg',
+          'jpeg',
+          'txt',
+          'align',
+        ].contains(extension))
           await import(
             f.name.split('/').last,
             Uint8List.fromList(f.content),
@@ -64,14 +81,17 @@ class TransferService {
       }
       return null;
     }
-    List<NotePage> pages;String? originalPresentation, originalText;
+    List<NotePage> pages;
+    String? originalPresentation, originalText;
     if (ext == 'pdf') {
       pages = await pdfs.importPdf(bytes);
     } else if (ext == 'pptx') {
-      originalPresentation=await pdfs.store.putBlob(bytes);
+      originalPresentation = await pdfs.store.putBlob(bytes);
       pages = await PptxService(pdfs.store).import(bytes);
     } else if (ext == 'txt') {
-      originalText = utf8.decode(bytes, allowMalformed: true).replaceFirst(RegExp('^\uFEFF'), '');
+      originalText = utf8
+          .decode(bytes, allowMalformed: true)
+          .replaceFirst(RegExp('^\uFEFF'), '');
       final rows = originalText.replaceAll('\r\n', '\n').split('\n');
       final wrapped = <String>[];
       for (final row in rows) {
@@ -86,72 +106,132 @@ class TransferService {
       }
       pages = [
         for (var start = 0; start < wrapped.length; start += 36)
-          NotePage(objects: [PageObject(text: wrapped.skip(start).take(36).join('\n'),
-            x: 38, y: 42, width: 519, height: 755, fontSize: 14)]),
+          NotePage(
+            objects: [
+              PageObject(
+                text: wrapped.skip(start).take(36).join('\n'),
+                x: 38,
+                y: 42,
+                width: 519,
+                height: 755,
+                fontSize: 14,
+              ),
+            ],
+          ),
       ];
     } else if (['jpg', 'jpeg', 'png'].contains(ext)) {
       final object = await imageObject(bytes);
-      pages = [NotePage(width: object.width, height: object.height, objects: [object])];
+      pages = [
+        NotePage(width: object.width, height: object.height, objects: [object]),
+      ];
     } else {
       throw FormatException('지원하지 않는 형식: $ext');
     }
     if (insert) {
       final document = target ?? controller.active;
-      if (document == null || controller.locked || !identical(controller.data.documents[document.id], document)) return null;
+      if (document == null ||
+          controller.locked ||
+          !identical(controller.data.documents[document.id], document))
+        return null;
       controller.checkpoint(document.id);
       final index = controller.pageIndex(document.id) + 1;
       document.pages.insertAll(index, pages);
       controller.setPage(index, document.id);
       return document;
     }
-    final doc=controller.addDocument(name, pages: pages);doc.metadata['originalFormat'] = ext.toUpperCase();
+    final doc = controller.addDocument(name, pages: pages);
+    doc.metadata['originalFormat'] = ext.toUpperCase();
     if (originalText != null) doc.metadata['originalText'] = originalText;
-    if(originalPresentation!=null){doc.metadata['originalPresentation']=originalPresentation;doc.metadata['importNotice']='PPTX 기본 객체를 가져왔습니다. 복잡한 서식·차트·효과는 원본과 다를 수 있습니다.';}return doc;
+    if (originalPresentation != null) {
+      doc.metadata['originalPresentation'] = originalPresentation;
+      doc.metadata['importNotice'] =
+          'PPTX 기본 객체를 가져왔습니다. 복잡한 서식·차트·효과는 원본과 다를 수 있습니다.';
+    }
+    return doc;
   }
 
-  Future<PageObject> imageObject(Uint8List bytes, {Size maxSize = const Size(1000, double.infinity)}) async {
+  Future<PageObject> imageObject(
+    Uint8List bytes, {
+    Size maxSize = const Size(1000, double.infinity),
+  }) async {
     final bitmap = await decodeImageInBackground(bytes);
     if (bitmap == null) throw const FormatException('이미지 해석 실패');
-    final scale = math.min(1.0, math.min(maxSize.width / bitmap.width, maxSize.height / bitmap.height));
+    final scale = math.min(
+      1.0,
+      math.min(maxSize.width / bitmap.width, maxSize.height / bitmap.height),
+    );
     final asset = await pdfs.store.putBlob(await encodePngInBackground(bitmap));
-    return PageObject(kind: 'image', asset: asset, x: 0, y: 0, width: bitmap.width * scale, height: bitmap.height * scale);
+    return PageObject(
+      kind: 'image',
+      asset: asset,
+      x: 0,
+      y: 0,
+      width: bitmap.width * scale,
+      height: bitmap.height * scale,
+    );
   }
 
-  Future<Uint8List> blank(NotePage p, {List<PageObject> text = const [], pw.Font? font}) async {
+  Future<Uint8List> blank(
+    NotePage p, {
+    List<PageObject> text = const [],
+    pw.Font? font,
+  }) async {
     final document = pw.Document();
     document.addPage(
       pw.Page(
         pageFormat: pdf.PdfPageFormat(p.width, p.height, marginAll: 0),
         build: (_) => pw.Container(
           color: pdf.PdfColor.fromInt(p.paperColor),
-          child: pw.Stack(children: [
-            for (final object in text)
-              pw.Positioned(left: object.x, top: object.y,
-                child: pw.SizedBox(width: object.width, height: object.height, child: pw.Text(
-                  object.text, style: pw.TextStyle(font: font, fontSize: object.fontSize,
-                    color: pdf.PdfColor.fromInt(object.color), lineSpacing: object.fontSize * .18),
-                  textAlign: switch (object.align) {
-                    'right' => pw.TextAlign.right, 'center' => pw.TextAlign.center, _ => pw.TextAlign.left,
-                  },
-                ))),
-          ]),
+          child: pw.Stack(
+            children: [
+              for (final object in text)
+                pw.Positioned(
+                  left: object.x,
+                  top: object.y,
+                  child: pw.SizedBox(
+                    width: object.width,
+                    height: object.height,
+                    child: pw.Text(
+                      object.text,
+                      style: pw.TextStyle(
+                        font: font,
+                        fontSize: object.fontSize,
+                        color: pdf.PdfColor.fromInt(object.color),
+                        lineSpacing: object.fontSize * .18,
+                      ),
+                      textAlign: switch (object.align) {
+                        'right' => pw.TextAlign.right,
+                        'center' => pw.TextAlign.center,
+                        _ => pw.TextAlign.left,
+                      },
+                    ),
+                  ),
+                ),
+            ],
+          ),
         ),
       ),
     );
     return document.save();
   }
 
-  List<({NotePage page, int slide, int click})> presentationPages(NoteDocument document) {
+  List<({NotePage page, int slide, int click})> presentationPages(
+    NoteDocument document,
+  ) {
     final result = <({NotePage page, int slide, int click})>[];
     for (final (index, page) in document.pages.indexed) {
       final steps = <int>[];
       var next = 0;
-      while (next < page.effects.length && page.effects[next].automatic) { next++; }
+      while (next < page.effects.length && page.effects[next].automatic) {
+        next++;
+      }
       steps.add(0);
       if (next > 0 && next == page.effects.length) steps.add(next);
       while (next < page.effects.length) {
         next++;
-        while (next < page.effects.length && page.effects[next].automatic) { next++; }
+        while (next < page.effects.length && page.effects[next].automatic) {
+          next++;
+        }
         steps.add(next);
       }
       for (final (click, step) in steps.indexed) {
@@ -159,11 +239,16 @@ class TransferService {
           result.add((page: page, slide: index + 1, click: click));
           continue;
         }
-        final frame = NotePage.fromJson(page.toJson())..id = newId()..objects = [];
+        final frame = NotePage.fromJson(page.toJson())
+          ..id = newId()
+          ..objects = [];
         if (click > 0) frame.bookmark = null;
         for (final object in page.objects) {
           final state = objectAnimation(object, page, step, -1, 1, true);
-          if (state.$1) frame.objects.add(PageObject.fromJson(object.toJson())..x += state.$3);
+          if (state.$1)
+            frame.objects.add(
+              PageObject.fromJson(object.toJson())..x += state.$3,
+            );
         }
         result.add((page: frame, slide: index + 1, click: click));
       }
@@ -172,8 +257,12 @@ class TransferService {
   }
 
   Future<Uint8List> exportPdf(NoteDocument document, {GridPreset? grid}) async {
-    final slides = document.metadata['originalPresentation'] is String || document.pages.any((p) => p.effects.isNotEmpty);
-    final pages = slides ? presentationPages(document).map((entry) => entry.page).toList() : document.pages;
+    final slides =
+        document.metadata['originalPresentation'] is String ||
+        document.pages.any((p) => p.effects.isNotEmpty);
+    final pages = slides
+        ? presentationPages(document).map((entry) => entry.page).toList()
+        : document.pages;
     return _exportPdf(pages, presentation: slides, grid: grid);
   }
 
@@ -186,7 +275,11 @@ class TransferService {
     return Uint8List.fromList(utf8.encode(text));
   }
 
-  Future<Uint8List> exportPresentationBundle(NoteDocument document, String title, {GridPreset? grid}) async {
+  Future<Uint8List> exportPresentationBundle(
+    NoteDocument document,
+    String title, {
+    GridPreset? grid,
+  }) async {
     final pdfBytes = await exportPdf(document, grid: grid);
     final text = exportScript(document);
     final archive = Archive()
@@ -197,29 +290,53 @@ class TransferService {
 
   Future<pw.Font?> _presentationFont() async {
     final paths = [
-      if (Platform.isWindows) '${Platform.environment['WINDIR'] ?? 'C:/Windows'}/Fonts/malgun.ttf',
+      if (Platform.isWindows)
+        '${Platform.environment['WINDIR'] ?? 'C:/Windows'}/Fonts/malgun.ttf',
       if (Platform.isAndroid) '/system/fonts/Roboto-Regular.ttf',
       if (Platform.isLinux) '/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf',
     ];
     for (final path in paths) {
       final file = File(path);
-      if (await file.exists()) return pw.Font.ttf(ByteData.sublistView(await file.readAsBytes()));
+      if (await file.exists())
+        return pw.Font.ttf(ByteData.sublistView(await file.readAsBytes()));
     }
     return null;
   }
 
-  Future<Uint8List> _exportPdf(List<NotePage> pages, {required bool presentation, GridPreset? grid}) async {
+  Future<Uint8List> _exportPdf(
+    List<NotePage> pages, {
+    required bool presentation,
+    GridPreset? grid,
+  }) async {
     final font = presentation ? await _presentationFont() : null;
     // Text that needs shaping or a font not available on this platform retains
     // its existing appearance via the standard page-object annotation.
     final nativeText = <String, List<PageObject>>{
       if (presentation)
         for (final page in pages.where((p) => p.source == null))
-          page.id: page.objects.where((object) => object.kind == 'text' && !object.customText && object.rotation.abs() < .001 &&
-            (object.text.codeUnits.every((code) => code == 10 || code >= 32 && code <= 126) ||
-              Platform.isWindows && font != null && object.text.codeUnits.every((code) => code < 127 || code >= 0xac00 && code <= 0xd7a3))).toList(),
+          page.id: page.objects
+              .where(
+                (object) =>
+                    object.kind == 'text' &&
+                    !object.customText &&
+                    object.rotation.abs() < .001 &&
+                    (object.text.codeUnits.every(
+                          (code) => code == 10 || code >= 32 && code <= 126,
+                        ) ||
+                        Platform.isWindows &&
+                            font != null &&
+                            object.text.codeUnits.every(
+                              (code) =>
+                                  code < 127 ||
+                                  code >= 0xac00 && code <= 0xd7a3,
+                            )),
+              )
+              .toList(),
     };
-    final normalized = await pdfs.assemble(pages, (page) => blank(page, text: nativeText[page.id] ?? const [], font: font));
+    final normalized = await pdfs.assemble(
+      pages,
+      (page) => blank(page, text: nativeText[page.id] ?? const [], font: font),
+    );
     final writer = PdfAnnotations(normalized), ids = writer.pageIds();
     if (ids.length != pages.length)
       throw const FormatException('내보내기 페이지 수 불일치');
@@ -232,7 +349,8 @@ class TransferService {
         if (nativeText[p.id]?.contains(o) == true) continue;
         int? ap;
         if (o.hasRasterAppearance ||
-            o.kind == 'text' || o.kind == 'memo' ||
+            o.kind == 'text' ||
+            o.kind == 'memo' ||
             o.kind == 'shape' && (o.rotation.abs() >= .001 || o.customShape)) {
           final png = await renderObject(o);
           final image = await decodeImageInBackground(png);
@@ -264,7 +382,13 @@ class TransferService {
   Future<Uint8List> renderObject(PageObject object) async {
     final recorder = ui.PictureRecorder();
     final canvas = Canvas(recorder);
-    final scale=math.min(2.0,math.min(4096/math.max(object.width,object.height),math.sqrt(8000000/(object.width*object.height))));
+    final scale = math.min(
+      2.0,
+      math.min(
+        4096 / math.max(object.width, object.height),
+        math.sqrt(8000000 / (object.width * object.height)),
+      ),
+    );
     canvas.scale(scale);
     if (object.hasRasterAppearance) {
       final image = await pdfs.decode(
@@ -279,14 +403,26 @@ class TransferService {
       image.dispose();
     } else if (object.kind == 'text' || object.kind == 'memo') {
       if (object.kind == 'memo') {
-        final memo = Rect.fromLTWH(0, 0, object.collapsed ? 22 : object.width,
-          object.collapsed ? 22 : object.height);
-        canvas.drawRRect(RRect.fromRectAndRadius(memo, const Radius.circular(5)),
-          Paint()..color = const Color(0xffead9a9));
+        final memo = Rect.fromLTWH(
+          0,
+          0,
+          object.collapsed ? 22 : object.width,
+          object.collapsed ? 22 : object.height,
+        );
+        canvas.drawRRect(
+          RRect.fromRectAndRadius(memo, const Radius.circular(5)),
+          Paint()..color = const Color(0xffead9a9),
+        );
       }
       final painter = TextPainter(
-        text: documentTextSpan(object.collapsed ? '' : object.text, object.textRuns,
-          documentTextStyle(object, fallbackFont: controller.settings['fontFamily'] as String?)),
+        text: documentTextSpan(
+          object.collapsed ? '' : object.text,
+          object.textRuns,
+          documentTextStyle(
+            object,
+            fallbackFont: controller.settings['fontFamily'] as String?,
+          ),
+        ),
         textDirection: TextDirection.ltr,
         textAlign: documentTextAlign(object.align),
       )..layout(maxWidth: object.width);
@@ -308,7 +444,13 @@ class TransferService {
     GridPreset? grid,
     double maxWidth = 1800,
   }) async {
-    final scale = math.min(math.min(maxWidth / p.width, 3.0),math.min(8192/math.max(p.width,p.height),math.sqrt(8000000/(p.width*p.height)))),
+    final scale = math.min(
+          math.min(maxWidth / p.width, 3.0),
+          math.min(
+            8192 / math.max(p.width, p.height),
+            math.sqrt(8000000 / (p.width * p.height)),
+          ),
+        ),
         w = (p.width * scale).round(),
         h = (p.height * scale).round();
     final recorder = ui.PictureRecorder(), canvas = Canvas(recorder);
@@ -334,16 +476,18 @@ class TransferService {
       image.dispose();
     }
     PaperPainter(p).paint(canvas, Size(p.width, p.height));
-    if (grid != null) GridPainter(grid, pageWidth: p.width).paint(canvas, Size(p.width, p.height));
+    if (grid != null && p.background == BackgroundKind.blank)
+      GridPainter(
+        grid,
+        pageWidth: p.width,
+      ).paint(canvas, Size(p.width, p.height));
     if (annotations) {
       final clean = WorkspaceController(
         WorkspaceData(settings: controller.settings),
       );
       InkPainter(p, clean).paint(canvas, Size(p.width, p.height));
       clean.dispose();
-      for (final object in p.objects.where(
-        (o) => o.hasRasterAppearance,
-      )) {
+      for (final object in p.objects.where((o) => o.hasRasterAppearance)) {
         final image = await pdfs.decode(
           await pdfs.asset(object.asset!).readAsBytes(),
         );
@@ -366,7 +510,7 @@ class TransferService {
     }
     var bytes = await _pictureBytes(recorder, w, h);
     if (annotations && p.quarterTurns % 4 != 0) {
-      bytes = await rotatePngInBackground(bytes,p.quarterTurns);
+      bytes = await rotatePngInBackground(bytes, p.quarterTurns);
     }
     return bytes;
   }
@@ -392,14 +536,25 @@ class TransferService {
   }
 
   Future<Uint8List> exportPptx(NoteDocument doc, {GridPreset? grid}) =>
-      PptxService(pdfs.store)
-          .export(doc, (p) => renderPage(p, annotations: false, grid: grid), renderObject: renderObject);
-  Future<Uint8List> exportImages(NoteDocument doc, {bool jpeg = false, GridPreset? grid, double maxWidth = 1800}) async {
+      PptxService(pdfs.store).export(
+        doc,
+        (p) => renderPage(p, annotations: false, grid: grid),
+        renderObject: renderObject,
+      );
+  Future<Uint8List> exportImages(
+    NoteDocument doc, {
+    bool jpeg = false,
+    GridPreset? grid,
+    double maxWidth = 1800,
+  }) async {
     final archive = Archive();
     for (var i = 0; i < doc.pages.length; i++) {
-      var bytes = await renderPage(doc.pages[i], grid: grid, maxWidth: maxWidth);
-      if (jpeg)
-        bytes = await pngToJpegInBackground(bytes);
+      var bytes = await renderPage(
+        doc.pages[i],
+        grid: grid,
+        maxWidth: maxWidth,
+      );
+      if (jpeg) bytes = await pngToJpegInBackground(bytes);
       archive.addFile(
         ArchiveFile(
           '${(i + 1).toString().padLeft(3, '0')}.${jpeg ? 'jpg' : 'png'}',
@@ -429,7 +584,12 @@ class TransferService {
         if (p.source != null) hashes.add(p.source!);
         for (final o in p.objects) if (o.asset != null) hashes.add(o.asset!);
       }
-    for(final doc in controller.data.documents.values){final known=doc.metadata['figures'] as Map?;if(known!=null)hashes.addAll(known.values.whereType<String>());if(doc.metadata['originalPresentation'] is String)hashes.add(doc.metadata['originalPresentation']);}
+    for (final doc in controller.data.documents.values) {
+      final known = doc.metadata['figures'] as Map?;
+      if (known != null) hashes.addAll(known.values.whereType<String>());
+      if (doc.metadata['originalPresentation'] is String)
+        hashes.add(doc.metadata['originalPresentation']);
+    }
     for (final f in controller.data.figures) hashes.addAll(f.assets);
     for (final hash in hashes) {
       final bytes = await File(pdfs.store.blobPath(hash)).readAsBytes();
@@ -457,7 +617,12 @@ class TransferService {
         if (p.source != null) required.add(p.source!);
         for (final o in p.objects) if (o.asset != null) required.add(o.asset!);
       }
-    for(final doc in imported.documents.values){final known=doc.metadata['figures'] as Map?;if(known!=null)required.addAll(known.values.whereType<String>());if(doc.metadata['originalPresentation'] is String)required.add(doc.metadata['originalPresentation']);}
+    for (final doc in imported.documents.values) {
+      final known = doc.metadata['figures'] as Map?;
+      if (known != null) required.addAll(known.values.whereType<String>());
+      if (doc.metadata['originalPresentation'] is String)
+        required.add(doc.metadata['originalPresentation']);
+    }
     for (final f in imported.figures) required.addAll(f.assets);
     // Validate the complete archive before publishing any workspace changes.
     for (final hash in required) {

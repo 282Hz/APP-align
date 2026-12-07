@@ -4,7 +4,11 @@ import 'package:flutter/material.dart';
 
 class WorkspaceLayout {
   WorkspaceLayout(Size viewport, {double toolSize = 48, double textScale = 1})
-    : tier = viewport.shortestSide >= 840 ? 2 : viewport.shortestSide >= 600 ? 1 : 0,
+    : tier = viewport.shortestSide >= 840
+          ? 2
+          : viewport.shortestSide >= 600
+          ? 1
+          : 0,
       extra = ((toolSize - 48) / 2).clamp(0.0, 8.0),
       textExtra = ((textScale - 1) * 14).clamp(0.0, 14.0);
 
@@ -12,8 +16,8 @@ class WorkspaceLayout {
   final double extra, textExtra;
   bool get tablet => tier > 0;
   double get header => const [50.0, 56.0, 60.0][tier];
-  double get hit => const [48.0, 52.0, 56.0][tier];
-  double get headerIcon => const [22.0, 24.0, 26.0][tier];
+  double get hit => 36;
+  double get headerIcon => 21;
   double get pathFont => tablet ? 16 : 14;
   double get tabs => const [40.0, 48.0, 52.0][tier];
   double get primary => hit + textExtra;
@@ -31,5 +35,6 @@ class WorkspaceLayout {
   double get padding => const [12.0, 16.0, 20.0][tier];
   double get rail => cell * 2 + gap + special + specialGap;
   double get dockHeight => primary + secondary + gap + special + specialGap;
-  double get fitBottom => math.max(tablet ? 232.0 : 204.0, dockHeight + edge * 2);
+  double get fitBottom =>
+      math.max(tablet ? 232.0 : 204.0, dockHeight + edge * 2);
 }

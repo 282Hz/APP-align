@@ -4,6 +4,7 @@ import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 
 import 'picker_strip_motion.dart';
+import 'metal.dart';
 
 const documentToolGroups = <(String, String)>[
   ('move', '이동'),
@@ -16,18 +17,12 @@ const documentToolGroups = <(String, String)>[
 
 extension DocumentToolPalette on BuildContext {
   bool get toolDark => Theme.of(this).brightness == Brightness.dark;
-  Color get toolBackground =>
-      toolDark ? const Color(0xff111214) : const Color(0xfff6f2e9);
-  Color get toolSurface =>
-      toolDark ? const Color(0xff1c1e21) : const Color(0xfffdf9f0);
-  Color get toolStrip =>
-      toolDark ? const Color(0xff191c1e) : const Color(0xffeee9de);
-  Color get toolLine =>
-      toolDark ? const Color(0xff303438) : const Color(0xffd9d0c1);
-  Color get toolAccent =>
-      toolDark ? const Color(0xffc9dec7) : const Color(0xff405c42);
-  Color get toolMuted =>
-      toolDark ? const Color(0xff90979d) : const Color(0xff686359);
+  Color get toolBackground => Theme.of(this).scaffoldBackgroundColor;
+  Color get toolSurface => Theme.of(this).colorScheme.surface;
+  Color get toolStrip => Theme.of(this).colorScheme.surface;
+  Color get toolLine => Theme.of(this).colorScheme.outlineVariant;
+  Color get toolAccent => Theme.of(this).colorScheme.primary;
+  Color get toolMuted => Theme.of(this).colorScheme.onSurfaceVariant;
 }
 
 class DocumentToolChoice {
@@ -49,69 +44,48 @@ class DocumentToolChoice {
     BuildContext context, {
     required bool group,
     bool preview = false,
+    bool compact = false,
   }) {
-    final ink = context.toolAccent;
-    final radius = BorderRadius.circular(8);
-    final face = Container(
-      alignment: Alignment.center,
-      padding: EdgeInsets.symmetric(horizontal: group ? 5 : 2, vertical: 3),
-      decoration: BoxDecoration(
-        color: ink.withValues(
-          alpha: selected
-              ? (context.toolDark ? .13 : .16)
-              : group && !context.toolDark
-              ? .07
-              : 0,
-        ),
-        borderRadius: radius,
-        border: Border.all(
-          width: group ? 2 : 1,
-          color: selected
-              ? ink
-              : group && !context.toolDark
-              ? ink.withValues(alpha: .44)
-              : context.toolLine,
-        ),
-      ),
-      child: FittedBox(
-        fit: BoxFit.scaleDown,
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            if (icon != null) Icon(icon, size: 13, color: ink),
-            if (glyph != null)
-              Text(glyph!, style: TextStyle(fontSize: 12, color: ink)),
-            Text(
+    final ink = Theme.of(context).colorScheme.onSurface;
+    final content = Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 3),
+      child: Row(
+        mainAxisAlignment: MainAxisAlignment.center,
+        children: [
+          if (icon != null && (!compact || label.length <= 3)) ...[
+            Icon(icon, size: 12, color: ink),
+            const SizedBox(width: 2),
+          ],
+          if (glyph != null)
+            Text(glyph!, style: TextStyle(fontSize: 11, color: ink)),
+          Flexible(
+            child: Text(
               label,
               maxLines: 1,
+              overflow: TextOverflow.ellipsis,
               style: TextStyle(
+                fontSize: 11,
                 color: ink,
-                fontSize: 12,
                 height: 1.1,
-                fontWeight: group ? FontWeight.w700 : FontWeight.w400,
+                fontWeight: FontWeight.w500,
               ),
             ),
-          ],
-        ),
+          ),
+        ],
       ),
     );
-    if (preview) return Opacity(opacity: action == null ? .32 : 1, child: face);
+    final face = MetalButton(
+      key: ValueKey('tool-$id'),
+      label: label,
+      selected: selected,
+      onTap: preview ? null : action,
+      child: content,
+    );
     return Tooltip(
       message: label,
-      excludeFromSemantics: true,
-      child: Semantics(
-        button: true,
-        selected: selected,
-        enabled: action != null,
-        label: label,
-        child: InkWell(
-          key: ValueKey('tool-$id'),
-          borderRadius: radius,
-          onTap: action,
-          child: ExcludeSemantics(
-            child: Opacity(opacity: action == null ? .32 : 1, child: face),
-          ),
-        ),
+      child: Opacity(
+        opacity: action == null ? .35 : 1,
+        child: preview ? face : MetalLinkTarget(name: 'tool-$id', child: face),
       ),
     );
   }
@@ -135,56 +109,32 @@ class ToolFilter extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final accent = context.toolAccent;
-    final foreground = selected
-        ? (accent.computeLuminance() > .29
-              ? const Color(0xff111214)
-              : const Color(0xfffcfaf3))
-        : context.toolMuted;
-    final radius = BorderRadius.circular(20);
-    return Semantics(
-      button: true,
-      selected: selected,
-      enabled: onTap != null,
-      child: Opacity(
-        opacity: onTap == null ? .32 : 1,
-        child: Material(
-          color: selected ? accent : context.toolStrip,
-          shape: RoundedRectangleBorder(
-            borderRadius: radius,
-            side: BorderSide(
-              color: selected ? const Color(0xff71866d) : context.toolLine,
-            ),
-          ),
-          child: InkWell(
-            borderRadius: radius,
-            onTap: onTap,
-            onLongPress: onLongPress,
-            child: Container(
-              height: 32,
-              padding: const EdgeInsets.symmetric(horizontal: 8),
-              child: Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Icon(icon, size: 13, color: tint ?? foreground),
-                  const SizedBox(width: 4),
-                  Flexible(
-                    child: Text(
-                      label,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                        color: foreground,
-                        fontSize: 12,
-                        fontWeight: selected
-                            ? FontWeight.w700
-                            : FontWeight.w500,
-                      ),
-                    ),
+    return SizedBox(
+      width: 84,
+      height: 32,
+      child: MetalButton(
+        label: label,
+        selected: selected,
+        onTap: onTap,
+        onLongPress: onLongPress,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 5),
+          child: Row(
+            children: [
+              Icon(icon, size: 14, color: tint),
+              const SizedBox(width: 4),
+              Expanded(
+                child: Text(
+                  label,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(
+                    fontSize: 12,
+                    fontWeight: FontWeight.w500,
                   ),
-                ],
+                ),
               ),
-            ),
+            ],
           ),
         ),
       ),
@@ -374,11 +324,12 @@ class _DocumentToolStripState extends State<DocumentToolStrip>
                 : const EdgeInsets.only(right: 6),
             child: SizedBox(
               width: _vertical ? null : _cell,
-              height: _vertical ? _cell : null,
+              height: _vertical ? _cell : 32,
               child: entries[index].face(
                 context,
                 group: index == 0,
                 preview: preview,
+                compact: true,
               ),
             ),
           ),
@@ -415,7 +366,7 @@ class _DocumentToolStripState extends State<DocumentToolStrip>
   Widget build(BuildContext context) => LayoutBuilder(
     builder: (context, box) {
       _extent = _vertical ? box.maxHeight : box.maxWidth;
-      _cell = _vertical ? 42 : (_extent / 3.5).clamp(72.0, 104.0);
+      _cell = _vertical ? 36 : 58;
       final groups = _groups;
       final index = groups.indexOf(widget.group);
       void start(DragStartDetails _) {
@@ -837,7 +788,10 @@ class _DocumentToolPanelState extends State<DocumentToolPanel> {
                                     if (event.pointer == _pointer)
                                       _pointer = null;
                                   },
-                                  child: widget.child,
+                                  child: MetalLinkTarget(
+                                    name: 'panel',
+                                    child: widget.child,
+                                  ),
                                 ),
                               ),
                             ],

@@ -239,18 +239,31 @@ class DocumentTextRun {
   Json toJson() => {'start': start, 'end': end, 'style': style};
 
   static DocumentTextRun? fromJson(Object? value) {
-    if (value is! Map || value['start'] is! int || value['end'] is! int ||
-        value['style'] is! Map) return null;
+    if (value is! Map ||
+        value['start'] is! int ||
+        value['end'] is! int ||
+        value['style'] is! Map)
+      return null;
     final start = value['start'] as int;
     final end = value['end'] as int;
     if (start < 0 || end <= start) return null;
     final style = <String, Object>{};
     for (final MapEntry(:key, :value) in (value['style'] as Map).entries) {
       if (key is! String) continue;
-      if (const {'textBold', 'textItalic', 'textUnderline', 'textStrike'}.contains(key) && value is bool ||
+      if (const {
+                'textBold',
+                'textItalic',
+                'textUnderline',
+                'textStrike',
+              }.contains(key) &&
+              value is bool ||
           const {'textColor', 'textBackground'}.contains(key) && value is int ||
           key == 'fontFamily' && value is String ||
-          key == 'textSize' && value is num && value.isFinite && value >= 8 && value <= 72) {
+          key == 'textSize' &&
+              value is num &&
+              value.isFinite &&
+              value >= 8 &&
+              value <= 72) {
         style[key] = value as Object;
       }
     }
@@ -271,13 +284,27 @@ class PageObject {
   List<double> corners;
   double? fillet;
   List<DocumentTextRun> textRuns;
-  bool collapsed, annotation;
+  bool collapsed, annotation, body, freeAngle;
   bool bold, italic, underline, strike;
   double lineHeight;
-  bool get customText => bold || italic || underline || strike || lineHeight != 1.35 || fontFamily != null || textBackground != null || textRuns.isNotEmpty;
-  bool get acceptsFillet => !const {'line', 'arrow', 'circle', 'ellipse'}.contains(shape);
-  bool get customShape => vertices.isNotEmpty || corners.isNotEmpty || (fillet ?? 0) > 0 ||
-      lineStyle != 'solid' || shape == 'ellipse' || shape == 'square';
+  bool get customText =>
+      bold ||
+      italic ||
+      underline ||
+      strike ||
+      lineHeight != 1.35 ||
+      fontFamily != null ||
+      textBackground != null ||
+      textRuns.isNotEmpty;
+  bool get acceptsFillet =>
+      !const {'line', 'arrow', 'circle', 'ellipse'}.contains(shape);
+  bool get customShape =>
+      vertices.isNotEmpty ||
+      corners.isNotEmpty ||
+      (fillet ?? 0) > 0 ||
+      lineStyle != 'solid' ||
+      shape == 'ellipse' ||
+      shape == 'square';
   PageObject({
     String? id,
     this.kind = 'text',
@@ -299,6 +326,8 @@ class PageObject {
     this.align = 'left',
     this.sourceRect,
     this.lineStyle = 'solid',
+    this.freeAngle = false,
+    this.body = false,
     this.collapsed = false,
     this.annotation = false,
     this.bold = false,
@@ -310,8 +339,12 @@ class PageObject {
     List<double>? corners,
     this.fillet,
     List<DocumentTextRun>? textRuns,
-  }) : id = id ?? newId(), vertices = vertices ?? [], corners = corners ?? [], textRuns = textRuns ?? [];
-  bool get hasRasterAppearance => asset != null && (kind == 'image' || kind == 'equation');
+  }) : id = id ?? newId(),
+       vertices = vertices ?? [],
+       corners = corners ?? [],
+       textRuns = textRuns ?? [];
+  bool get hasRasterAppearance =>
+      asset != null && (kind == 'image' || kind == 'equation');
   Rect get rect => Rect.fromLTWH(x, y, width, height);
   Json toJson() => {
     'id': id,
@@ -332,6 +365,8 @@ class PageObject {
     if (fillColor != null) 'fillColor': fillColor,
     if (textBackground != null) 'textBackground': textBackground,
     'align': align,
+    if (body) 'body': true,
+    if (kind == 'shape') 'freeAngle': freeAngle,
     if (collapsed) 'collapsed': true,
     if (annotation) 'annotation': true,
     if (bold) 'bold': true,
@@ -339,9 +374,13 @@ class PageObject {
     if (underline) 'underline': true,
     if (strike) 'strike': true,
     if (lineHeight != 1.35) 'lineHeight': lineHeight,
-    if (textRuns.isNotEmpty) 'textRuns': [for (final run in textRuns) run.toJson()],
+    if (textRuns.isNotEmpty)
+      'textRuns': [for (final run in textRuns) run.toJson()],
     if (lineStyle != 'solid') 'lineStyle': lineStyle,
-    if (vertices.isNotEmpty) 'vertices': [for (final v in vertices) [v.dx, v.dy]],
+    if (vertices.isNotEmpty)
+      'vertices': [
+        for (final v in vertices) [v.dx, v.dy],
+      ],
     if (corners.isNotEmpty) 'corners': corners,
     if (fillet != null) 'fillet': fillet,
     if (sourceRect != null)
@@ -371,6 +410,8 @@ class PageObject {
     fillColor: j['fillColor'] as int?,
     textBackground: j['textBackground'] as int?,
     align: j['align'] ?? 'left',
+    freeAngle: j['freeAngle'] as bool? ?? true,
+    body: j['body'] == true,
     collapsed: j['collapsed'] == true,
     annotation: j['annotation'] == true,
     bold: j['bold'] == true,
@@ -379,12 +420,20 @@ class PageObject {
     strike: j['strike'] == true,
     lineHeight: number(j['lineHeight'], 1.35),
     textRuns: (j['textRuns'] is List ? j['textRuns'] as List : const [])
-        .map(DocumentTextRun.fromJson).whereType<DocumentTextRun>().toList(),
+        .map(DocumentTextRun.fromJson)
+        .whereType<DocumentTextRun>()
+        .toList(),
     lineStyle: j['lineStyle'] as String? ?? 'solid',
-    vertices: [for (final v in j['vertices'] as List? ?? const [])
-      Offset(number(v[0]), number(v[1]))],
-    corners: [for (final value in j['corners'] as List? ?? const []) number(value)],
-    fillet: j['fillet'] == null ? null : number(j['fillet']).clamp(0.0, double.infinity),
+    vertices: [
+      for (final v in j['vertices'] as List? ?? const [])
+        Offset(number(v[0]), number(v[1])),
+    ],
+    corners: [
+      for (final value in j['corners'] as List? ?? const []) number(value),
+    ],
+    fillet: j['fillet'] == null
+        ? null
+        : number(j['fillet']).clamp(0.0, double.infinity),
     sourceRect: j['sourceRect'] == null
         ? null
         : Rect.fromLTWH(
@@ -437,6 +486,9 @@ class NotePage {
       sourceY;
   BackgroundKind background;
   TextLayout layout;
+  int columns;
+  double columnGap, margin, backgroundSpacing;
+  Json textDefaults;
   List<InkStroke> strokes;
   List<PageObject> objects;
   List<PageEffect> effects;
@@ -453,7 +505,12 @@ class NotePage {
     this.sourceX = 0,
     this.sourceY = 0,
     this.background = BackgroundKind.blank,
-    this.layout = TextLayout.free,
+    this.layout = TextLayout.body,
+    this.columns = 1,
+    this.columnGap = 20,
+    this.margin = 40,
+    this.backgroundSpacing = 22,
+    Json? textDefaults,
     this.paperColor = 0xffffffff,
     this.bookmark,
     this.script = '',
@@ -464,6 +521,7 @@ class NotePage {
   }) : id = id ?? newId(),
        sourceWidth = sourceWidth ?? width,
        sourceHeight = sourceHeight ?? height,
+       textDefaults = textDefaults ?? {},
        strokes = strokes ?? [],
        objects = objects ?? [],
        effects = effects ?? [];
@@ -483,6 +541,11 @@ class NotePage {
     'sourceY': sourceY,
     'background': background.name,
     'layout': layout.name,
+    'columns': columns,
+    'columnGap': columnGap,
+    'margin': margin,
+    'backgroundSpacing': backgroundSpacing,
+    'textDefaults': textDefaults,
     'paperColor': paperColor,
     'bookmark': bookmark,
     'script': script,
@@ -504,7 +567,15 @@ class NotePage {
     sourceX: number(j['sourceX']),
     sourceY: number(j['sourceY']),
     background: BackgroundKind.values.byName(j['background'] ?? 'blank'),
-    layout: TextLayout.values.byName(j['layout'] ?? 'free'),
+    layout: TextLayout.values.byName(j['layout'] ?? 'body'),
+    columns: (j['columns'] as int? ?? (j['layout'] == 'columns' ? 2 : 1)).clamp(
+      1,
+      8,
+    ),
+    columnGap: number(j['columnGap'], 20).clamp(0, 100),
+    margin: number(j['margin'], 40).clamp(8, 140),
+    backgroundSpacing: number(j['backgroundSpacing'], 22).clamp(4, 100),
+    textDefaults: Map<String, dynamic>.from(j['textDefaults'] as Map? ?? {}),
     paperColor: j['paperColor'] ?? 0xffffffff,
     bookmark: j['bookmark'],
     script: j['script'] ?? '',
@@ -533,7 +604,8 @@ class NotePage {
       for (final o in page.objects) {
         o.id = newId();
         o.text = '';
-        o.groupId = null;
+        o.textRuns.clear();
+        o.groupId = o.body ? newId() : null;
       }
     } else {
       final ids = <String, String>{};
@@ -593,8 +665,15 @@ class ToolPreset {
   double width;
   bool favorite;
   final Json options;
-  ToolPreset(this.tool, this.color, this.width, {this.favorite = false, this.options = const {}});
-  String get key => '${tool.name}:$color:$width:${options.entries.map((e) => '${e.key}=${e.value}').join(',')}';
+  ToolPreset(
+    this.tool,
+    this.color,
+    this.width, {
+    this.favorite = false,
+    this.options = const {},
+  });
+  String get key =>
+      '${tool.name}:$color:$width:${options.entries.map((e) => '${e.key}=${e.value}').join(',')}';
   Json toJson() => {
     'tool': tool.name,
     'color': color,
