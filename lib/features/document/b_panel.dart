@@ -10,7 +10,6 @@ import '../../services/pdf_service.dart';
 import '../../services/workspace_controller.dart';
 import '../../widgets/panels.dart';
 import '../../widgets/document_tools.dart';
-import '../../widgets/workspace_layout.dart';
 import '../mindmap/mindmap_view.dart';
 import 'page_surface.dart';
 
@@ -64,12 +63,17 @@ class _BPanelState extends State<BPanel> {
     _dragPosition = details.globalPosition;
     _autoScroll ??= Timer.periodic(const Duration(milliseconds: 16), (_) {
       final grid = _grid.currentContext?.findRenderObject();
-      if (grid is! RenderBox || !_scroll.hasClients || _dragPosition == null) return;
+      if (grid is! RenderBox || !_scroll.hasClients || _dragPosition == null)
+        return;
       final y = grid.globalToLocal(_dragPosition!).dy;
       const edge = 42;
-      final velocity = y < edge ? (y - edge).clamp(-42.0, 0.0) :
-        (y - (grid.size.height - edge)).clamp(0.0, 42.0);
-      final next = (_scroll.offset + velocity * .21).clamp(0.0, _scroll.position.maxScrollExtent);
+      final velocity = y < edge
+          ? (y - edge).clamp(-42.0, 0.0)
+          : (y - (grid.size.height - edge)).clamp(0.0, 42.0);
+      final next = (_scroll.offset + velocity * .21).clamp(
+        0.0,
+        _scroll.position.maxScrollExtent,
+      );
       if (next != _scroll.offset) _scroll.jumpTo(next);
     });
   }
@@ -80,6 +84,8 @@ class _BPanelState extends State<BPanel> {
     _dragPosition = null;
     widget.onDragActive?.call(false);
   }
+
+  String? _browseFolder;
   bool get script => widget.showScript;
   String? scriptPage;
   TextEditingController? scriptInput;
@@ -95,9 +101,10 @@ class _BPanelState extends State<BPanel> {
   Widget build(BuildContext context) {
     const level = 2;
     final isDoc = c.inDocuments;
-    final layout = WorkspaceLayout(MediaQuery.sizeOf(context));
     return Material(
-      color: isDoc && !script ? context.toolStrip : Theme.of(context).colorScheme.surface,
+      color: isDoc && !script
+          ? context.toolStrip
+          : Theme.of(context).colorScheme.surface,
       borderRadius: BorderRadius.circular(18),
       clipBehavior: Clip.antiAlias,
       child: Column(
@@ -112,19 +119,36 @@ class _BPanelState extends State<BPanel> {
                         ? '대본'
                         : isDoc
                         ? '페이지 편집'
-                        : '폴더 관리',
-                    style: TextStyle(fontSize: layout.title, fontWeight: FontWeight.w700),
+                        : '폴더',
+                    style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700),
                   ),
                 ),
-                if (widget.onTools != null) IconButton(
-                  tooltip: '전체 도구', onPressed: widget.onTools,
-                  icon: const Icon(Icons.tune, size: 18),
-                ),
-                if (widget.onResize != null) IconButton(
-                  tooltip: widget.expanded ? '페이지 창 축소' : '페이지 창 확대',
-                  onPressed: widget.onResize,
-                  icon: Icon(widget.expanded ? Icons.close_fullscreen : Icons.open_in_full),
-                ),
+                if (!isDoc && _browseFolder != null)
+                  Padding(
+                    padding: const EdgeInsets.only(right: 6),
+                    child: Text(
+                      '${c.node(_browseFolder)?.emoji ?? ''} ${c.node(_browseFolder)?.name ?? ''}',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(fontSize: 12),
+                    ),
+                  ),
+                if (widget.onTools != null)
+                  IconButton(
+                    tooltip: '전체 도구',
+                    onPressed: widget.onTools,
+                    icon: const Icon(Icons.tune, size: 18),
+                  ),
+                if (widget.onResize != null)
+                  IconButton(
+                    tooltip: widget.expanded ? '페이지 창 축소' : '페이지 창 확대',
+                    onPressed: widget.onResize,
+                    icon: Icon(
+                      widget.expanded
+                          ? Icons.close_fullscreen
+                          : Icons.open_in_full,
+                    ),
+                  ),
                 IconButton(
                   tooltip: '닫기',
                   onPressed: widget.onClose,
@@ -137,36 +161,75 @@ class _BPanelState extends State<BPanel> {
             if (!script) ...[
               Padding(
                 padding: const EdgeInsets.symmetric(horizontal: 12),
-                child: Row(children: [
-                  for (final value in [false, true]) Expanded(child: TextButton(
-                    style: TextButton.styleFrom(
-                      backgroundColor: bookmarks == value ? alignGold.withValues(alpha: .22) : null,
-                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(6)),
-                      minimumSize: const Size(0, 32), tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                    ),
-                    onPressed: () => setState(() => bookmarks = value),
-                    child: Text(value ? '목차 · 책갈피' : '전체 페이지', style: const TextStyle(fontSize: 11)),
-                  )),
-                ]),
+                child: Row(
+                  children: [
+                    for (final value in [false, true])
+                      Expanded(
+                        child: TextButton(
+                          style: TextButton.styleFrom(
+                            backgroundColor: bookmarks == value
+                                ? alignGold.withValues(alpha: .22)
+                                : null,
+                            shape: RoundedRectangleBorder(
+                              borderRadius: BorderRadius.circular(6),
+                            ),
+                            minimumSize: const Size(0, 32),
+                            tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                          ),
+                          onPressed: () => setState(() => bookmarks = value),
+                          child: Text(
+                            value ? '목차 · 책갈피' : '전체 페이지',
+                            style: const TextStyle(fontSize: 11),
+                          ),
+                        ),
+                      ),
+                  ],
+                ),
               ),
               SingleChildScrollView(
                 scrollDirection: Axis.horizontal,
                 padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-                child: Row(children: [
-                  _pageAction('삽입', Icons.add, c.locked ? null : _insertMenu),
-                  _pageAction('복제', Icons.copy_outlined, c.locked ? null : () => c.duplicatePages(_ids)),
-                  _pageAction('회전', Icons.rotate_right, c.locked ? null : () {
-                    c.checkpoint();
-                    for (final page in c.active!.pages.where((page) => _ids.contains(page.id))) {
-                      page.quarterTurns = (page.quarterTurns + 1) % 4;
-                    }
-                    c.changed();
-                  }),
-                  _pageAction('책갈피', Icons.bookmark_outline, c.locked ? null : () => _pageMenu(c.page!)),
-                  _pageAction('추출', Icons.content_cut, _extract),
-                  _pageAction('삭제', Icons.delete_outline, c.locked ? null : _delete),
-                  _pageAction('용지', Icons.description_outlined, c.locked ? null : widget.onPageSettings),
-                ]),
+                child: Row(
+                  children: [
+                    _pageAction('삽입', Icons.add, c.locked ? null : _insertMenu),
+                    _pageAction(
+                      '복제',
+                      Icons.copy_outlined,
+                      c.locked ? null : () => c.duplicatePages(_ids),
+                    ),
+                    _pageAction(
+                      '회전',
+                      Icons.rotate_right,
+                      c.locked
+                          ? null
+                          : () {
+                              c.checkpoint();
+                              for (final page in c.active!.pages.where(
+                                (page) => _ids.contains(page.id),
+                              )) {
+                                page.quarterTurns = (page.quarterTurns + 1) % 4;
+                              }
+                              c.changed();
+                            },
+                    ),
+                    _pageAction(
+                      '책갈피',
+                      Icons.bookmark_outline,
+                      c.locked ? null : () => _pageMenu(c.page!),
+                    ),
+                    _pageAction('추출', Icons.content_cut, _extract),
+                    _pageAction(
+                      '삭제',
+                      Icons.delete_outline,
+                      c.locked ? null : _delete,
+                    ),
+                    _pageAction(
+                      '용지',
+                      Icons.description_outlined,
+                      c.locked ? null : widget.onPageSettings,
+                    ),
+                  ],
+                ),
               ),
             ],
             Expanded(child: script ? _script() : _pages(level)),
@@ -176,11 +239,24 @@ class _BPanelState extends State<BPanel> {
                 padding: const EdgeInsets.symmetric(horizontal: 8),
                 child: Row(
                   children: [
+                    IconButton(
+                      tooltip: '전체 폴더',
+                      onPressed: () => setState(() => _browseFolder = null),
+                      icon: const Icon(Icons.home_outlined, size: 18),
+                    ),
+                    if (_browseFolder != null)
+                      IconButton(
+                        tooltip: '상위 폴더',
+                        onPressed: () => setState(
+                          () => _browseFolder = c.node(_browseFolder)?.parentId,
+                        ),
+                        icon: const Icon(Icons.arrow_upward, size: 18),
+                      ),
                     Expanded(
                       child: DropdownButton<String>(
                         isExpanded: true,
                         underline: const SizedBox.shrink(),
-                        value: c.session['sort'] ?? 'free',
+                        value: c.session['sort'] ?? 'name',
                         items: const [
                           DropdownMenuItem(value: 'free', child: Text('자유')),
                           DropdownMenuItem(value: 'name', child: Text('이름순')),
@@ -242,17 +318,31 @@ class _BPanelState extends State<BPanel> {
     );
   }
 
-  Widget _pageAction(String label, IconData icon, VoidCallback? onTap) => Padding(
-    padding: const EdgeInsets.only(right: 6), child: ToolFilter(label: label, icon: icon, onTap: onTap),
-  );
+  Widget _pageAction(String label, IconData icon, VoidCallback? onTap) =>
+      Padding(
+        padding: const EdgeInsets.only(right: 6),
+        child: ToolFilter(label: label, icon: icon, onTap: onTap),
+      );
 
   Future<void> _insertMenu() async {
-    final action = await panel<String>(context, '페이지 삽입', (context) => Column(children: [
-      ListTile(leading: const Icon(Icons.note_add_outlined), title: const Text('새 페이지'),
-        onTap: () => Navigator.pop(context, 'page')),
-      ListTile(leading: const Icon(Icons.picture_as_pdf_outlined), title: const Text('PDF 삽입 · 병합'),
-        onTap: () => Navigator.pop(context, 'pdf')),
-    ]));
+    final action = await panel<String>(
+      context,
+      '페이지 삽입',
+      (context) => Column(
+        children: [
+          ListTile(
+            leading: const Icon(Icons.note_add_outlined),
+            title: const Text('새 페이지'),
+            onTap: () => Navigator.pop(context, 'page'),
+          ),
+          ListTile(
+            leading: const Icon(Icons.picture_as_pdf_outlined),
+            title: const Text('PDF 삽입 · 병합'),
+            onTap: () => Navigator.pop(context, 'pdf'),
+          ),
+        ],
+      ),
+    );
     if (!mounted || c.locked) return;
     if (action == 'page') widget.onNewPage();
     if (action == 'pdf') widget.onImport();
@@ -320,151 +410,200 @@ class _BPanelState extends State<BPanel> {
             .where((p) => !bookmarks || p.bookmark != null)
             .toList();
     selected.retainAll(doc.pages.map((page) => page.id).toSet());
-    return LayoutBuilder(key: _grid, builder: (context, constraints) => GridView.builder(
-      key: const ValueKey('page-thumbnails'), controller: _scroll, primary: false,
-      gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
-        crossAxisCount: constraints.maxWidth >= 660 ? 4 : constraints.maxWidth >= 312 ? 3 : 2,
-        childAspectRatio: .70,
-        crossAxisSpacing: 6,
-        mainAxisSpacing: 6,
-      ),
-      padding: const EdgeInsets.all(8),
-      itemCount: pages.length + (!bookmarks && !c.locked ? 1 : 0),
-      itemBuilder: (context, i) {
-        if (i == pages.length) {
-          return DragTarget<List<String>>(
-            onWillAcceptWithDetails: (_) => !c.locked,
-            onAcceptWithDetails: (details) =>
-                c.reorderPages(details.data, doc.pages.length),
-            builder: (context, candidates, rejected) => Container(
-              height: 30,
-              alignment: Alignment.topCenter,
-              child: candidates.isEmpty
-                  ? null
-                  : const Divider(color: alignGold, thickness: 3),
-            ),
-          );
-        }
-
-        final p = pages[i],
-            index = doc.pages.indexOf(p),
-            current = index == c.pageIndex();
-        final tile = GestureDetector(
-          onTap: () {
-            if (selected.isNotEmpty && level == 2) {
-              setState(() {
-                if (!selected.add(p.id)) selected.remove(p.id);
-              });
-            } else {
-              c.setPage(index);
-            }
-          },
-          onLongPress: c.locked || bookmarks ? () => _pageMenu(p) : null,
-          child: Container(
-            padding: const EdgeInsets.all(5),
-            decoration: BoxDecoration(
-              color: selected.contains(p.id)
-                  ? photoYellow.withValues(alpha: .25)
-                  : null,
-              borderRadius: BorderRadius.circular(8),
-              border: Border.all(
-                color: current ? alignGold : Theme.of(context).colorScheme.outlineVariant,
-                width: current ? 2 : 1,
+    return LayoutBuilder(
+      key: _grid,
+      builder: (context, constraints) => GridView.builder(
+        key: const ValueKey('page-thumbnails'),
+        controller: _scroll,
+        primary: false,
+        gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+          crossAxisCount: constraints.maxWidth >= 660
+              ? 4
+              : constraints.maxWidth >= 312
+              ? 3
+              : 2,
+          childAspectRatio: .70,
+          crossAxisSpacing: 6,
+          mainAxisSpacing: 6,
+        ),
+        padding: const EdgeInsets.all(8),
+        itemCount: pages.length + (!bookmarks && !c.locked ? 1 : 0),
+        itemBuilder: (context, i) {
+          if (i == pages.length) {
+            return DragTarget<List<String>>(
+              onWillAcceptWithDetails: (_) => !c.locked,
+              onAcceptWithDetails: (details) =>
+                  c.reorderPages(details.data, doc.pages.length),
+              builder: (context, candidates, rejected) => Container(
+                height: 30,
+                alignment: Alignment.topCenter,
+                child: candidates.isEmpty
+                    ? null
+                    : const Divider(color: alignGold, thickness: 3),
               ),
-            ),
-            child: Column(
-              children: [
-                Expanded(
-                  child: Center(
-                    child: AspectRatio(
-                      aspectRatio: p.displayWidth / p.displayHeight,
-                      child: IgnorePointer(
-                        child: RotatedBox(
-                          quarterTurns: p.quarterTurns,
-                          child: PageSurface(
-                            controller: c,
-                            documentId: doc.id,
-                            pageId: p.id,
-                            pdf: widget.pdf,
-                            thumbnail: true,
+            );
+          }
+
+          final p = pages[i],
+              index = doc.pages.indexOf(p),
+              current = index == c.pageIndex();
+          final tile = GestureDetector(
+            onTap: () {
+              if (selected.isNotEmpty && level == 2) {
+                setState(() {
+                  if (!selected.add(p.id)) selected.remove(p.id);
+                });
+              } else {
+                c.setPage(index);
+              }
+            },
+            onLongPress: c.locked || bookmarks ? () => _pageMenu(p) : null,
+            child: Container(
+              padding: const EdgeInsets.all(5),
+              decoration: BoxDecoration(
+                color: selected.contains(p.id)
+                    ? photoYellow.withValues(alpha: .25)
+                    : null,
+                borderRadius: BorderRadius.circular(8),
+                border: Border.all(
+                  color: current
+                      ? alignGold
+                      : Theme.of(context).colorScheme.outlineVariant,
+                  width: current ? 2 : 1,
+                ),
+              ),
+              child: Column(
+                children: [
+                  Expanded(
+                    child: Center(
+                      child: AspectRatio(
+                        aspectRatio: p.displayWidth / p.displayHeight,
+                        child: IgnorePointer(
+                          child: RotatedBox(
+                            quarterTurns: p.quarterTurns,
+                            child: PageSurface(
+                              controller: c,
+                              documentId: doc.id,
+                              pageId: p.id,
+                              pdf: widget.pdf,
+                              thumbnail: true,
+                            ),
                           ),
                         ),
                       ),
                     ),
                   ),
-                ),
-                const SizedBox(height: 4),
-                Row(
-                  mainAxisAlignment: MainAxisAlignment.center,
-                  children: [
-                    Text('${index + 1}', style: const TextStyle(fontSize: 11)),
-                    if (!bookmarks && !c.locked)
-                      InkWell(
-                        onTap: () => setState(() { if (!selected.add(p.id)) selected.remove(p.id); }),
-                        child: Semantics(label: '${index + 1}쪽 선택', checked: selected.contains(p.id), child: Padding(
-                          padding: const EdgeInsets.all(4),
-                          child: Icon(selected.contains(p.id) ? Icons.check_box : Icons.check_box_outline_blank, size: 16),
-                        )),
+                  const SizedBox(height: 4),
+                  Row(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    children: [
+                      Text(
+                        '${index + 1}',
+                        style: const TextStyle(fontSize: 11),
                       ),
-                    if (p.bookmark != null)
-                      const Icon(Icons.bookmark, size: 12),
-                    if (!c.locked)
-                      Flexible(child: InkWell(onTap: () => _pageMenu(p),
-                        child: const Padding(padding: EdgeInsets.all(4), child: Icon(Icons.more_horiz, size: 16)))),
-                    if (c.locked && p.effects.isNotEmpty)
-                      Flexible(
-                        child: InkWell(
-                          onTap: () => _effects(p),
-                          child: Text(
-                            ' ${List.generate(math.min(3, p.effects.length), (i) => ['①', '②', '③'][i]).join()}',
-                            style: const TextStyle(fontSize: 12),
+                      if (!bookmarks && !c.locked)
+                        InkWell(
+                          onTap: () => setState(() {
+                            if (!selected.add(p.id)) selected.remove(p.id);
+                          }),
+                          child: Semantics(
+                            label: '${index + 1}쪽 선택',
+                            checked: selected.contains(p.id),
+                            child: Padding(
+                              padding: const EdgeInsets.all(4),
+                              child: Icon(
+                                selected.contains(p.id)
+                                    ? Icons.check_box
+                                    : Icons.check_box_outline_blank,
+                                size: 16,
+                              ),
+                            ),
                           ),
                         ),
-                      ),
-                  ],
-                ),
-              ],
+                      if (p.bookmark != null)
+                        const Icon(Icons.bookmark, size: 12),
+                      if (!c.locked)
+                        Flexible(
+                          child: InkWell(
+                            onTap: () => _pageMenu(p),
+                            child: const Padding(
+                              padding: EdgeInsets.all(4),
+                              child: Icon(Icons.more_horiz, size: 16),
+                            ),
+                          ),
+                        ),
+                      if (c.locked && p.effects.isNotEmpty)
+                        Flexible(
+                          child: InkWell(
+                            onTap: () => _effects(p),
+                            child: Text(
+                              ' ${List.generate(math.min(3, p.effects.length), (i) => ['①', '②', '③'][i]).join()}',
+                              style: const TextStyle(fontSize: 12),
+                            ),
+                          ),
+                        ),
+                    ],
+                  ),
+                ],
+              ),
             ),
-          ),
-        );
-        return DragTarget<List<String>>(
-          onWillAcceptWithDetails: (_) => !c.locked,
-          onAcceptWithDetails: (d) => c.reorderPages(d.data, index),
-          builder: (context, candidates, rejected) => AnimatedContainer(
-            duration: const Duration(milliseconds: 140),
-            padding: EdgeInsets.only(top: candidates.isEmpty ? 0 : 10),
-            decoration: BoxDecoration(
-              border: candidates.isEmpty
-                  ? null
-                  : const Border(top: BorderSide(color: photoYellow, width: 4)),
-            ),
-            child: level == 2 && !c.locked && !bookmarks
-                ? LongPressDraggable<List<String>>(
-                    data: selected.contains(p.id) ? selected.toList() : [p.id],
-                    maxSimultaneousDrags: 1,
-                    onDragStarted: _dragStart,
-                    onDragUpdate: _dragUpdate,
-                    onDragEnd: (_) => _dragEnd(),
-                    feedback: Material(
-                      elevation: 2,
-                      child: SizedBox(
-                        width: (constraints.maxWidth - 16 - (constraints.maxWidth >= 660 ? 18 : constraints.maxWidth >= 312 ? 12 : 6)) /
-                          (constraints.maxWidth >= 660 ? 4 : constraints.maxWidth >= 312 ? 3 : 2),
-                        child: AspectRatio(aspectRatio: .70, child: tile),
+          );
+          return DragTarget<List<String>>(
+            onWillAcceptWithDetails: (_) => !c.locked,
+            onAcceptWithDetails: (d) => c.reorderPages(d.data, index),
+            builder: (context, candidates, rejected) => AnimatedContainer(
+              duration: const Duration(milliseconds: 140),
+              padding: EdgeInsets.only(top: candidates.isEmpty ? 0 : 10),
+              decoration: BoxDecoration(
+                border: candidates.isEmpty
+                    ? null
+                    : const Border(
+                        top: BorderSide(color: photoYellow, width: 4),
                       ),
-                    ),
-                    childWhenDragging: Opacity(opacity: .3, child: tile),
-                    child: _dragPosition != null && selected.contains(p.id) ? Opacity(opacity: .3, child: tile) : tile,
-                  )
-                : tile,
-          ),
-        );
-      },
-    ));
+              ),
+              child: level == 2 && !c.locked && !bookmarks
+                  ? LongPressDraggable<List<String>>(
+                      data: selected.contains(p.id)
+                          ? selected.toList()
+                          : [p.id],
+                      maxSimultaneousDrags: 1,
+                      onDragStarted: _dragStart,
+                      onDragUpdate: _dragUpdate,
+                      onDragEnd: (_) => _dragEnd(),
+                      feedback: Material(
+                        elevation: 2,
+                        child: SizedBox(
+                          width:
+                              (constraints.maxWidth -
+                                  16 -
+                                  (constraints.maxWidth >= 660
+                                      ? 18
+                                      : constraints.maxWidth >= 312
+                                      ? 12
+                                      : 6)) /
+                              (constraints.maxWidth >= 660
+                                  ? 4
+                                  : constraints.maxWidth >= 312
+                                  ? 3
+                                  : 2),
+                          child: AspectRatio(aspectRatio: .70, child: tile),
+                        ),
+                      ),
+                      childWhenDragging: Opacity(opacity: .3, child: tile),
+                      child: _dragPosition != null && selected.contains(p.id)
+                          ? Opacity(opacity: .3, child: tile)
+                          : tile,
+                    )
+                  : tile,
+            ),
+          );
+        },
+      ),
+    );
   }
 
   Widget _nodes(int level) {
-    final nodes = c.children(c.folderId), sort = c.session['sort'] ?? 'free';
+    final nodes = c.children(_browseFolder), sort = c.session['sort'] ?? 'name';
     if (sort == 'name')
       nodes.sort(
         (a, b) => a.name.toLowerCase().compareTo(b.name.toLowerCase()),
@@ -480,18 +619,28 @@ class _BPanelState extends State<BPanel> {
     }
     void open(WorkspaceNode n) {
       if (n.isFolder)
-        c.focusFolder(n.id);
+        setState(() => _browseFolder = n.id);
       else {
         widget.onClose();
         c.openDocument(n.documentId!);
       }
     }
 
+    if (nodes.isEmpty) return const Center(child: Text('비어 있는 폴더입니다'));
     Widget nodeIcon(WorkspaceNode node, double size) => SizedBox.square(
       dimension: size,
-      child: CustomPaint(painter: NodePainter(node.isFolder ? '' :
-        (c.data.documents[node.documentId]?.metadata['originalFormat'] as String? ?? 'NOTE'),
-        folderColor: node.folderColorArgb, emoji: node.emoji, dark: c.dark)),
+      child: CustomPaint(
+        painter: NodePainter(
+          node.isFolder
+              ? ''
+              : (c.data.documents[node.documentId]?.metadata['originalFormat']
+                        as String? ??
+                    'NOTE'),
+          folderColor: node.folderColorArgb,
+          emoji: node.emoji,
+          dark: c.dark,
+        ),
+      ),
     );
 
     if (sort == 'free' && level > 0 && nodes.isNotEmpty) {
