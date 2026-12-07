@@ -44,6 +44,7 @@ class DocumentToolChoice {
     BuildContext context, {
     required bool group,
     bool preview = false,
+    bool compact = false,
   }) {
     final ink = Theme.of(context).colorScheme.onSurface;
     final content = Padding(
@@ -51,7 +52,7 @@ class DocumentToolChoice {
       child: Row(
         mainAxisAlignment: MainAxisAlignment.center,
         children: [
-          if (icon != null) ...[
+          if (icon != null && (!compact || label.length <= 3)) ...[
             Icon(icon, size: 12, color: ink),
             const SizedBox(width: 2),
           ],
@@ -328,6 +329,7 @@ class _DocumentToolStripState extends State<DocumentToolStrip>
                 context,
                 group: index == 0,
                 preview: preview,
+                compact: true,
               ),
             ),
           ),

@@ -278,6 +278,8 @@ class DocumentViewState extends State<DocumentView>
                                   (c.settings['inkInput'] == 'touch' ||
                                       c.settings['palmRejection'] == false));
                     };
+                    recognizer.ignorePointer = (event) =>
+                        c.manipulatingPointers.contains(event.pointer);
                     recognizer.canNavigate = () => _writingPen == null;
                     recognizer.canScroll = () => _writingPen == null;
                     recognizer.onSingleMove = (previous, current) {
@@ -385,7 +387,9 @@ class DocumentViewState extends State<DocumentView>
                     _zoomRecognizer = recognizer;
                     recognizer
                       ..anchorFor = (event) {
-                        if (_writingPen != null) return null;
+                        if (_writingPen != null ||
+                            c.manipulatingPointers.contains(event.pointer))
+                          return null;
                         final previous = _lastTapAt;
                         if (previous == null ||
                             event.timeStamp - previous >= kDoubleTapTimeout ||
@@ -465,13 +469,8 @@ class DocumentViewState extends State<DocumentView>
                   setState(() => _pull += n.overscroll);
                 return false;
               },
-              child: InteractiveViewer(
-                transformationController: transform,
-                panEnabled: false,
-                scaleEnabled: false,
-                minScale: 1,
-                maxScale: 5,
-                onInteractionEnd: (_) => _saveZoom(),
+              child: _DocumentTransform(
+                controller: transform,
                 child: Stack(
                   children: [
                     ScrollConfiguration(
@@ -660,7 +659,9 @@ class DocumentViewState extends State<DocumentView>
   void _pointerDown(PointerDownEvent event) {
     if (event.kind == PointerDeviceKind.touch) {
       _pageFingers.add(event.pointer);
-      if (_pageFingers.length == 1 && _canPageSwipe) {
+      if (_pageFingers.length == 1 &&
+          _canPageSwipe &&
+          !c.manipulatingPointers.contains(event.pointer)) {
         _pagePointer = event.pointer;
         _pageVelocity = VelocityTracker.withKind(event.kind)
           ..addPosition(event.timeStamp, event.localPosition);
@@ -869,6 +870,7 @@ class _DoubleTouchZoom extends OneSequenceGestureRecognizer {
 class _DocumentNavigation extends OneSequenceGestureRecognizer {
   _DocumentNavigation() : super(supportedDevices: {PointerDeviceKind.touch});
   bool Function()? blockSingle, canNavigate, canScroll;
+  bool Function(PointerDownEvent)? ignorePointer;
   void Function(Offset, Offset)? onSingleMove;
   void Function(Offset)? onSingleEnd;
   VelocityTracker? velocity;
@@ -877,9 +879,11 @@ class _DocumentNavigation extends OneSequenceGestureRecognizer {
   VoidCallback? onStart, onEnd;
   void Function(Offset, Offset, double)? onUpdate;
   final points = <int, Offset>{};
+  final ignoredSingles = <int>{};
   bool navigating = false;
   @override
   void addAllowedPointer(PointerDownEvent event) {
+    if (ignorePointer?.call(event) ?? false) ignoredSingles.add(event.pointer);
     points[event.pointer] = event.localPosition;
     if (points.length == 1) {
       down = event.localPosition;
@@ -909,6 +913,7 @@ class _DocumentNavigation extends OneSequenceGestureRecognizer {
         points[e.pointer] = e.localPosition;
         onUpdate?.call(previous, center, span > 1 ? distance / span : 1);
       } else {
+        if (ignoredSingles.contains(e.pointer)) return;
         final previous = points[e.pointer]!;
         points[e.pointer] = e.localPosition;
         velocity?.addPosition(e.timeStamp, e.localPosition);
@@ -925,6 +930,7 @@ class _DocumentNavigation extends OneSequenceGestureRecognizer {
     }
     if (e is PointerUpEvent || e is PointerCancelEvent) {
       points.remove(e.pointer);
+      ignoredSingles.remove(e.pointer);
       stopTrackingPointer(e.pointer);
       if (points.isEmpty) {
         if (navigating) {
@@ -945,6 +951,7 @@ class _DocumentNavigation extends OneSequenceGestureRecognizer {
   @override
   void rejectGesture(int pointer) {
     points.remove(pointer);
+    ignoredSingles.remove(pointer);
     stopTrackingPointer(pointer);
     if (points.isEmpty && navigating) {
       navigating = false;
@@ -957,4 +964,25 @@ class _DocumentNavigation extends OneSequenceGestureRecognizer {
   void didStopTrackingLastPointer(int pointer) {}
   @override
   String get debugDescription => 'document pan and zoom';
+}
+
+/// Gesture ownership stays with the navigation recognizer. InteractiveViewer
+/// creates a scale recognizer even with its controls disabled, which otherwise
+/// steals resize handles and one-finger scroll sequences.
+class _DocumentTransform extends StatelessWidget {
+  const _DocumentTransform({required this.controller, required this.child});
+  final TransformationController controller;
+  final Widget child;
+  @override
+  Widget build(BuildContext context) => ClipRect(
+    child: AnimatedBuilder(
+      animation: controller,
+      child: child,
+      builder: (context, child) => Transform(
+        transform: controller.value,
+        alignment: Alignment.topLeft,
+        child: child,
+      ),
+    ),
+  );
 }

@@ -111,13 +111,26 @@ class _PageSurfaceState extends State<PageSurface>
   bool _inlineNew = false;
   InkStroke? draft;
   int? pointer;
-  int? _handlingPointer;
+  int? _handlingPointer, _memoHandlePointer;
+  final _controlPointers = <int>{};
+  void _controlDown(PointerDownEvent event) {
+    _handlingPointer = event.pointer;
+    _controlPointers.add(event.pointer);
+    c.manipulatingPointers.add(event.pointer);
+  }
+
+  void _controlEnd(PointerEvent event) {
+    _controlPointers.remove(event.pointer);
+    c.manipulatingPointers.remove(event.pointer);
+    if (_handlingPointer == event.pointer) _handlingPointer = null;
+  }
+
   bool _touchShape = false;
   final _shapeDraft = <PageObject>[];
   double _nextStamp = 0;
   bool get _stampShape => c.shape != 'line' && c.shape != 'arrow';
   int? laserPointer;
-  Offset? start, last, textAt;
+  Offset? start, last;
   List<Offset> guides = [];
   double scale = 1;
   bool erasing = false;
@@ -138,6 +151,7 @@ class _PageSurfaceState extends State<PageSurface>
   @override
   void dispose() {
     _releaseInlineEditor();
+    c.manipulatingPointers.removeAll(_controlPointers);
     _inlineFocus.removeListener(_inlineFocusChanged);
     _inlineFocus.dispose();
     _inlineText.removeListener(_bodyTyping);
@@ -214,6 +228,7 @@ class _PageSurfaceState extends State<PageSurface>
             _fadeLaserAfterIdle();
           }
           _up(event);
+          _controlEnd(event);
         },
         onPointerCancel: (event) {
           if (laserPointer == event.pointer) {
@@ -221,6 +236,7 @@ class _PageSurfaceState extends State<PageSurface>
             _fadeLaserAfterIdle();
           }
           _cancel(event);
+          _controlEnd(event);
         },
         child: GestureDetector(
           behavior: HitTestBehavior.opaque,
@@ -276,7 +292,9 @@ class _PageSurfaceState extends State<PageSurface>
                         pageId: widget.pageId,
                       );
                     } else if (!memo.collapsed) {
-                      _beginInline(memo);
+                      _textTap = Timer(kDoubleTapTimeout, () {
+                        if (mounted && !_navigating) _beginInline(memo);
+                      });
                     }
                     return;
                   }
@@ -300,30 +318,6 @@ class _PageSurfaceState extends State<PageSurface>
                   }
                   live.value++;
                   c.changed();
-                }
-              : null,
-          onDoubleTapDown:
-              !widget.thumbnail &&
-                  !widget.presenting &&
-                  !widget.readOnly &&
-                  !c.locked &&
-                  (c.tool == InkTool.hand ||
-                      c.toolGroup(c.tool) == InkTool.lasso) &&
-                  !c.laser &&
-                  c.session['placingMemo'] != true
-              ? (details) => textAt = local(details.localPosition)
-              : null,
-          onDoubleTap:
-              !widget.thumbnail &&
-                  !widget.presenting &&
-                  !widget.readOnly &&
-                  !c.locked &&
-                  (c.tool == InkTool.hand ||
-                      c.toolGroup(c.tool) == InkTool.lasso) &&
-                  !c.laser &&
-                  c.session['placingMemo'] != true
-              ? () {
-                  if (textAt != null) _textAt(textAt!);
                 }
               : null,
           onLongPressStart:
@@ -632,6 +626,17 @@ class _PageSurfaceState extends State<PageSurface>
 
   void _down(PointerDownEvent e) {
     _textTap?.cancel();
+    if (_inlineObject != null) {
+      final field = _inlineKey.currentContext?.findRenderObject();
+      if (field is RenderBox &&
+          field.hasSize &&
+          (field.localToGlobal(Offset.zero) & field.size).contains(
+            e.position,
+          )) {
+        _controlDown(e);
+        return;
+      }
+    }
     if (widget.thumbnail ||
         widget.readOnly ||
         _handlingPointer == e.pointer ||
@@ -1234,9 +1239,9 @@ class _PageSurfaceState extends State<PageSurface>
       width: 32,
       height: 32,
       child: Listener(
-        onPointerDown: (event) => _handlingPointer = event.pointer,
-        onPointerUp: (_) => _handlingPointer = null,
-        onPointerCancel: (_) => _handlingPointer = null,
+        onPointerDown: _controlDown,
+        onPointerUp: _controlEnd,
+        onPointerCancel: _controlEnd,
         child: Tooltip(
           message: label,
           child: GestureDetector(
@@ -1677,23 +1682,6 @@ class _PageSurfaceState extends State<PageSurface>
     live.value++;
   }
 
-  void _textAt(Offset point) {
-    final object = page.objects.reversed
-        .where(
-          (o) =>
-              (o.kind == 'text' || o.kind == 'memo' || o.kind == 'equation') &&
-              o.rect.contains(point),
-        )
-        .firstOrNull;
-    if (object?.kind == 'equation') {
-      _editEquation(object!);
-    } else if (object != null) {
-      _editText(object);
-    } else if (!page.objects.any((o) => o.rect.contains(point))) {
-      _newText(point);
-    }
-  }
-
   Future<void> _editEquation(PageObject object) async {
     final store = widget.pdf?.store;
     if (store == null || c.locked) return;
@@ -1755,8 +1743,9 @@ class _PageSurfaceState extends State<PageSurface>
         width: 32,
         height: 32,
         child: Listener(
-          onPointerDown: (e) => _handlingPointer = e.pointer,
-          onPointerUp: (_) => _handlingPointer = null,
+          onPointerDown: _controlDown,
+          onPointerUp: _controlEnd,
+          onPointerCancel: _controlEnd,
           child: Tooltip(
             message: memo.collapsed ? '메모 펼치기' : '메모 접기',
             child: GestureDetector(
@@ -1795,17 +1784,39 @@ class _PageSurfaceState extends State<PageSurface>
       width: 32,
       height: 32,
       child: Listener(
-        onPointerDown: (e) => _handlingPointer = e.pointer,
-        onPointerUp: (_) => _handlingPointer = null,
-        child: GestureDetector(
+        onPointerDown: (event) {
+          if (_memoHandlePointer != null) return;
+          _memoHandlePointer = event.pointer;
+          _controlDown(event);
+          c.checkpoint(widget.documentId);
+        },
+        onPointerMove: (event) {
+          if (_memoHandlePointer != event.pointer) return;
+          update(event.localDelta / scale);
+          live.value++;
+          setState(() {});
+        },
+        onPointerUp: (event) {
+          if (_memoHandlePointer == event.pointer) {
+            _memoHandlePointer = null;
+            c.changed();
+          }
+          _controlEnd(event);
+        },
+        onPointerCancel: (event) {
+          _memoHandlePointer = null;
+          _controlEnd(event);
+          c.changed();
+        },
+        child: RawGestureDetector(
           behavior: HitTestBehavior.opaque,
-          onPanStart: (_) => c.checkpoint(widget.documentId),
-          onPanUpdate: (e) {
-            update(e.delta / scale);
-            live.value++;
-            setState(() {});
+          gestures: {
+            EagerGestureRecognizer:
+                GestureRecognizerFactoryWithHandlers<EagerGestureRecognizer>(
+                  EagerGestureRecognizer.new,
+                  (_) {},
+                ),
           },
-          onPanEnd: (_) => c.changed(),
           child: Tooltip(
             message: label,
             child: Center(
@@ -1978,7 +1989,7 @@ class _PageSurfaceState extends State<PageSurface>
       }
       if (target != null && targetPage != null) {
         if (targetPage.id == page.id) {
-          _inlineObject = PageObject.fromJson(target!.toJson());
+          _inlineObject = PageObject.fromJson(target.toJson());
           _inlineNew = false;
           c.editingTextObject = _inlineObject;
           _inlineText.load(_inlineObject!);
@@ -1992,11 +2003,11 @@ class _PageSurfaceState extends State<PageSurface>
           setState(() => _inlineObject = null);
           c.pendingBodyEditor = (
             document: widget.documentId,
-            page: targetPage!.id,
-            object: target!.id,
+            page: targetPage.id,
+            object: target.id,
             offset: cursor,
           );
-          c.setPage(doc.pages.indexOf(targetPage!), widget.documentId);
+          c.setPage(doc.pages.indexOf(targetPage), widget.documentId);
         }
       }
       _flowing = false;
@@ -2004,6 +2015,7 @@ class _PageSurfaceState extends State<PageSurface>
   }
 
   void _releaseInlineEditor() {
+    _bodyTimer?.cancel();
     if (identical(c.inlineText, _inlineText)) {
       c.inlineText = null;
       c.editingTextObject = null;
@@ -2995,14 +3007,14 @@ class PaperPainter extends CustomPainter {
       ..strokeWidth = .55;
     final step = page.backgroundSpacing;
     if (page.background == BackgroundKind.dotted) {
-      for (var x = 22.0; x < page.width; x += step)
-        for (var y = 22.0; y < page.height; y += step)
+      for (var x = step; x < page.width; x += step)
+        for (var y = step; y < page.height; y += step)
           canvas.drawCircle(Offset(x, y), .85, pen);
     } else {
-      for (var y = 44.0; y < page.height - 20; y += step)
+      for (var y = step * 2; y < page.height - 20; y += step)
         canvas.drawLine(Offset(20, y), Offset(page.width - 20, y), pen);
       if (page.background == BackgroundKind.grid)
-        for (var x = 22.0; x < page.width; x += step)
+        for (var x = step; x < page.width; x += step)
           canvas.drawLine(Offset(x, 20), Offset(x, page.height - 20), pen);
       if (page.background == BackgroundKind.cornell) {
         canvas.drawLine(

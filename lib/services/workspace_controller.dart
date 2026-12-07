@@ -150,11 +150,17 @@ class WorkspaceController extends ChangeNotifier {
   VoidCallback? commitInlineText, focusInlineText;
   bool inlineFormatting = false;
   final navigatingDocuments = <String>{};
+  final manipulatingPointers = <int>{};
 
   Object? textValue(String key) =>
       inlineText == null ? settings[key] : inlineText!.styleValue(key);
 
-  void textSetting(String key, Object? value) {
+  void textSetting(
+    String key,
+    Object? value, {
+    bool history = true,
+    bool notify = true,
+  }) {
     if (locked) return;
     final editor = inlineText;
     if (editor != null) {
@@ -162,12 +168,14 @@ class WorkspaceController extends ChangeNotifier {
           ? (value ?? 'sans-serif')
           : value;
       if (selectedStyle != null && editor.apply(key, selectedStyle)) {
-        changed(save: false);
+        if (notify) changed(save: false);
         return;
       }
       editor.base[key] = value;
     }
-    if (page != null && (editingTextObject == null || editingTextObject!.body))
+    if (history &&
+        page != null &&
+        (editingTextObject == null || editingTextObject!.body))
       checkpoint();
     // A page-only default must not become the fallback of the entire flow.
     if (page != null &&
@@ -205,7 +213,7 @@ class WorkspaceController extends ChangeNotifier {
           applyObjectTextDefaults(object, {key: value});
         }
       }
-      if (editor == null) {
+      if (editor == null && notify) {
         final flows = <String, ({NotePage page, PageObject object})>{};
         for (final target in active!.pages) {
           for (final object in target.objects.where(
@@ -222,7 +230,7 @@ class WorkspaceController extends ChangeNotifier {
         }
       }
     }
-    changed();
+    if (notify) changed();
   }
 
   void toggleTextSetting(String key) =>
@@ -315,6 +323,18 @@ class WorkspaceController extends ChangeNotifier {
   static const _presetKeys = {
     InkTool.pen: ['penPressure', 'autoUnderline'],
     InkTool.highlighter: ['highlightOpacity', 'highlightAuto'],
+    InkTool.text: [
+      'fontFamily',
+      'textColor',
+      'textBackground',
+      'textSize',
+      'textBold',
+      'textItalic',
+      'textUnderline',
+      'textStrike',
+      'textAlign',
+      'textLineHeight',
+    ],
     InkTool.shape: [
       'shape',
       'shapeFill',
@@ -329,11 +349,26 @@ class WorkspaceController extends ChangeNotifier {
     final keys = _presetKeys[toolGroup(tool)] ?? const [];
     return ToolPreset(
       tool,
-      color,
-      width,
+      tool == InkTool.text
+          ? textValue('textColor') as int? ?? 0xff29333d
+          : color,
+      tool == InkTool.text ? number(textValue('textSize'), 18) : width,
       options: {
         for (final key in keys)
-          if (settings[key] != null) key: settings[key],
+          if (tool == InkTool.text)
+            key:
+                textValue(key) ??
+                switch (key) {
+                  'fontFamily' => 'sans-serif',
+                  'textColor' => 0xff29333d,
+                  'textBackground' => 0,
+                  'textSize' => 18.0,
+                  'textAlign' => 'left',
+                  'textLineHeight' => 1.35,
+                  _ => false,
+                }
+          else if (settings[key] != null)
+            key: settings[key],
       },
     );
   }
@@ -343,7 +378,12 @@ class WorkspaceController extends ChangeNotifier {
     final recent = styles.where((value) => !value.favorite);
     settings['presets'] = [
       ...favorite,
-      for (final group in [InkTool.pen, InkTool.highlighter, InkTool.shape])
+      for (final group in [
+        InkTool.pen,
+        InkTool.highlighter,
+        InkTool.shape,
+        InkTool.text,
+      ])
         ...recent.where((value) => toolGroup(value.tool) == group).take(3),
     ].map((value) => value.toJson()).toList();
     changed();
@@ -395,6 +435,20 @@ class WorkspaceController extends ChangeNotifier {
 
   void usePreset(ToolPreset preset) {
     setTool(preset.tool);
+    if (preset.tool == InkTool.text) {
+      if (inlineText == null) checkpoint();
+      final entries = preset.options.entries.toList();
+      for (final (index, entry) in entries.indexed) {
+        textSetting(
+          entry.key,
+          entry.value,
+          history: false,
+          notify: index == entries.length - 1,
+        );
+      }
+      rememberTool();
+      return;
+    }
     for (final key in _presetKeys[toolGroup(preset.tool)] ?? const []) {
       settings.remove(key);
     }
@@ -422,6 +476,17 @@ class WorkspaceController extends ChangeNotifier {
     'penPressure',
     'autoUnderline',
     'highlightOpacity',
+    'highlightAuto',
+    'fontFamily',
+    'textColor',
+    'textSize',
+    'textBackground',
+    'textBold',
+    'textItalic',
+    'textUnderline',
+    'textStrike',
+    'textAlign',
+    'textLineHeight',
     'shape',
     'shapeFill',
     'shapeStroke',

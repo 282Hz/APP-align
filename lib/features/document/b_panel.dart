@@ -126,11 +126,17 @@ class _BPanelState extends State<BPanel> {
                 if (!isDoc && _browseFolder != null)
                   Padding(
                     padding: const EdgeInsets.only(right: 6),
-                    child: Text(
-                      '${c.node(_browseFolder)?.emoji ?? ''} ${c.node(_browseFolder)?.name ?? ''}',
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(fontSize: 12),
+                    child: SizedBox(
+                      width: math.min(
+                        180,
+                        MediaQuery.sizeOf(context).width * .4,
+                      ),
+                      child: Text(
+                        '${c.node(_browseFolder)?.emoji ?? ''} ${c.node(_browseFolder)?.name ?? ''}',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(fontSize: 12),
+                      ),
                     ),
                   ),
                 if (widget.onTools != null)
@@ -643,51 +649,6 @@ class _BPanelState extends State<BPanel> {
       ),
     );
 
-    if (sort == 'free' && level > 0 && nodes.isNotEmpty) {
-      final minX = nodes.map((n) => n.x).reduce(math.min) - 70,
-          minY = nodes.map((n) => n.y).reduce(math.min) - 50;
-      return InteractiveViewer(
-        constrained: false,
-        minScale: .15,
-        maxScale: 2,
-        child: SizedBox(
-          width: math.max(
-            500,
-            nodes.map((n) => n.x).reduce(math.max) - minX + 120,
-          ),
-          height: math.max(
-            500,
-            nodes.map((n) => n.y).reduce(math.max) - minY + 130,
-          ),
-          child: Stack(
-            children: [
-              for (final n in nodes)
-                Positioned(
-                  left: n.x - minX,
-                  top: n.y - minY,
-                  child: InkWell(
-                    onTap: () => open(n),
-                    child: SizedBox(
-                      width: 90,
-                      child: Column(
-                        children: [
-                          nodeIcon(n, 58),
-                          Text(
-                            n.name,
-                            maxLines: 2,
-                            overflow: TextOverflow.ellipsis,
-                            textAlign: TextAlign.center,
-                          ),
-                        ],
-                      ),
-                    ),
-                  ),
-                ),
-            ],
-          ),
-        ),
-      );
-    }
     final view = c.session['folderView'] ?? 'list';
     if (view == 'list' || level == 0)
       return ListView(

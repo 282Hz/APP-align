@@ -294,7 +294,7 @@ class MetalConnections extends StatefulWidget {
 
 class MetalConnectionsState extends State<MetalConnections>
     with SingleTickerProviderStateMixin {
-  final targets = <String, GlobalKey>{};
+  final targets = <String, List<GlobalKey>>{};
   final scrollTick = ValueNotifier<int>(0);
   final origin = GlobalKey();
   late final animation = AnimationController(
@@ -316,9 +316,12 @@ class MetalConnectionsState extends State<MetalConnections>
   }
 
   Rect? rect(String name) {
-    final box = targets[name]?.currentContext?.findRenderObject();
-    if (box is! RenderBox || !box.hasSize) return null;
-    return box.localToGlobal(Offset.zero) & box.size;
+    for (final key in (targets[name] ?? const <GlobalKey>[]).reversed) {
+      final box = key.currentContext?.findRenderObject();
+      if (box is RenderBox && box.attached && box.hasSize && !box.size.isEmpty)
+        return box.localToGlobal(Offset.zero) & box.size;
+    }
+    return null;
   }
 
   @override
@@ -376,9 +379,15 @@ class MetalLinkTarget extends StatefulWidget {
 class _MetalLinkTargetState extends State<MetalLinkTarget> {
   final anchor = GlobalKey();
   MetalConnectionsState? scope;
+  void unregister(String name) {
+    scope?.targets[name]?.remove(anchor);
+    if (scope?.targets[name]?.isEmpty ?? false) scope?.targets.remove(name);
+  }
+
   void register() {
     scope = MetalConnections.of(context);
-    scope?.targets[widget.name] = anchor;
+    final list = scope?.targets.putIfAbsent(widget.name, () => []);
+    if (list != null && !list.contains(anchor)) list.add(anchor);
   }
 
   @override
@@ -391,15 +400,26 @@ class _MetalLinkTargetState extends State<MetalLinkTarget> {
   void didUpdateWidget(MetalLinkTarget old) {
     super.didUpdateWidget(old);
     if (old.name != widget.name) {
-      if (scope?.targets[old.name] == anchor) scope?.targets.remove(old.name);
+      unregister(old.name);
       register();
     }
   }
 
   @override
+  void deactivate() {
+    unregister(widget.name);
+    super.deactivate();
+  }
+
+  @override
+  void activate() {
+    super.activate();
+    register();
+  }
+
+  @override
   void dispose() {
-    if (scope?.targets[widget.name] == anchor)
-      scope?.targets.remove(widget.name);
+    unregister(widget.name);
     super.dispose();
   }
 
@@ -429,10 +449,7 @@ class _InteractionPainter extends CustomPainter {
           box.globalToLocal(rect.topLeft),
           box.globalToLocal(rect.bottomRight),
         );
-    final b = Offset(
-      a.dx.clamp(r.left, r.right),
-      a.dy < r.center.dy ? r.top : r.bottom,
-    );
+    final b = Offset(a.dx.clamp(r.left, r.right), r.top);
     final middle = Offset(a.dx, b.dy);
     final path = Path()
       ..moveTo(a.dx, a.dy)

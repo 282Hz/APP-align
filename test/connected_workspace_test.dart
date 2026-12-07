@@ -6,6 +6,8 @@ import 'package:align_notes/services/workspace_controller.dart';
 import 'package:align_notes/core/document_layout.dart';
 import 'package:align_notes/core/document_text.dart';
 import 'package:align_notes/features/document/page_surface.dart';
+import 'package:align_notes/features/document/b_panel.dart';
+import 'package:align_notes/features/document/document_view.dart';
 import 'package:align_notes/features/mindmap/mindmap_view.dart';
 import 'package:align_notes/widgets/metal.dart';
 
@@ -120,16 +122,16 @@ void main() {
       await a.moveBy(const Offset(-35, -35));
       await b.moveBy(const Offset(35, -55));
       await tester.pump();
-      final viewer = tester
-          .widgetList<InteractiveViewer>(find.byType(InteractiveViewer))
-          .firstWhere((w) => w.transformationController != null);
-      final matrix = viewer.transformationController!.value.clone();
+      final viewer = tester.state<DocumentViewState>(
+        find.byType(DocumentView).first,
+      );
+      final matrix = viewer.transform.value.clone();
       expect(matrix.getMaxScaleOnAxis(), greaterThan(1.5));
       expect(matrix.storage[13], lessThan(-40));
       await b.up();
       await a.moveBy(const Offset(30, 60));
       await tester.pump();
-      expect(viewer.transformationController!.value.storage, matrix.storage);
+      expect(viewer.transform.value.storage, matrix.storage);
       await a.up();
       await tester.pumpAndSettle();
       expect(c.navigatingDocuments, isEmpty);
@@ -339,6 +341,207 @@ void main() {
       );
     },
   );
+
+  testWidgets(
+    'long body input continues into columns and pages without closing the keyboard',
+    (tester) async {
+      final c = WorkspaceController(WorkspaceData());
+      final doc = c.addDocument('단과 페이지');
+      final first = doc.pages.single
+        ..width = 280
+        ..height = 330
+        ..columns = 2
+        ..margin = 18;
+      c.setTool(InkTool.text);
+      await mountConnected(tester, c);
+      final at =
+          tester.getRect(find.byType(PageSurface).first).topLeft +
+          const Offset(40, 70);
+      await tester.tapAt(at);
+      await tester.pump(const Duration(milliseconds: 350));
+      await tester.pumpAndSettle();
+      final text = List.filled(60, '한글 본문과 🧪 이모지를 이어 씁니다.\n').join();
+      await tester.enterText(inlineField(c), text);
+      await tester.pump(const Duration(milliseconds: 150));
+      await tester.pumpAndSettle();
+      expect(doc.pages.length, greaterThan(1));
+      expect(c.page!.id, isNot(first.id));
+      expect(inlineField(c), findsOneWidget);
+      expect(
+        doc.pages
+            .expand((p) => p.objects)
+            .where((o) => o.body)
+            .map((o) => o.text)
+            .join(),
+        text,
+      );
+      await tester.enterText(inlineField(c), '${c.inlineText!.text}끝');
+      c.commitInlineText!();
+      await tester.pumpAndSettle();
+      expect(
+        doc.pages
+            .expand((p) => p.objects)
+            .where((o) => o.body)
+            .map((o) => o.text)
+            .join(),
+        '${text}끝',
+      );
+      await captureReview(tester, 'connected-body-columns');
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'folder browser always opens at root and keeps the map location',
+    (tester) async {
+      final c = WorkspaceController(WorkspaceData());
+      final root = c.addFolder('연구실', emoji: '🔬');
+      final leaf = c.addFolder('자료', parent: root.id);
+      c.focusFolder(leaf.id);
+      await mountConnected(tester, c);
+      await tester.tap(find.text('폴더'));
+      await tester.pumpAndSettle();
+      final browser = find.byType(BPanel);
+      final rootItem = find.descendant(of: browser, matching: find.text('연구실'));
+      expect(rootItem, findsOneWidget);
+      expect(c.folderId, leaf.id);
+      await captureReview(tester, 'connected-folder-root');
+      await tester.tap(rootItem);
+      await tester.pumpAndSettle();
+      expect(
+        find.descendant(of: browser, matching: find.text('자료')),
+        findsOneWidget,
+      );
+      expect(c.folderId, leaf.id);
+      await tester.tap(find.byTooltip('닫기'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('폴더'));
+      await tester.pumpAndSettle();
+      expect(
+        find.descendant(of: find.byType(BPanel), matching: find.text('연구실')),
+        findsOneWidget,
+      );
+      expect(c.folderId, leaf.id);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets('line holds override the default 45 degree rule for that line', (
+    tester,
+  ) async {
+    final c = WorkspaceController(
+      WorkspaceData(settings: {'inkInput': 'touch'}),
+    );
+    c.addDocument('직선');
+    c.setTool(InkTool.shape);
+    c.setting('shape', 'line');
+    await mountConnected(tester, c);
+    final at =
+        tester.getRect(find.byType(PageSurface).first).topLeft +
+        const Offset(100, 130);
+    final snap = await tester.startGesture(at);
+    await snap.moveBy(const Offset(80, 17));
+    await snap.up();
+    await tester.pumpAndSettle();
+    final snapped = c.page!.objects.single;
+    expect(snapped.freeAngle, false);
+    expect(snapped.height, lessThan(2));
+    final free = await tester.startGesture(at + const Offset(0, 70));
+    await free.moveBy(const Offset(80, 17));
+    await tester.pump(const Duration(milliseconds: 700));
+    await free.up();
+    await tester.pumpAndSettle();
+    final arbitrary = c.page!.objects.last;
+    expect(arbitrary.freeAngle, true);
+    expect(arbitrary.height, greaterThan(10));
+    expect(PageObject.fromJson(arbitrary.toJson()).freeAngle, true);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets(
+    'pulling beyond the last page uses one add area and creates one page',
+    (tester) async {
+      final c = WorkspaceController(WorkspaceData());
+      final doc = c.addDocument('페이지 추가');
+      c.setTool(InkTool.hand);
+      await mountConnected(tester, c);
+      final viewport = tester.getRect(
+        find.byKey(const ValueKey('document-viewport')),
+      );
+      final pull = await tester.startGesture(viewport.center);
+      await pull.moveBy(const Offset(0, -150));
+      await tester.pump();
+      expect(find.text('새 페이지'), findsOneWidget);
+      expect(doc.pages, hasLength(1));
+      await captureReview(tester, 'connected-add-page');
+      await pull.up();
+      await tester.pumpAndSettle();
+      expect(doc.pages, hasLength(2));
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets('portrait presentation keeps the script below the slide', (
+    tester,
+  ) async {
+    final c = WorkspaceController(WorkspaceData());
+    c.addDocument('세로 발표');
+    c.page!.script = '대본은 아래에서 읽습니다.';
+    c.state('presentScript', true);
+    await mountConnected(tester, c);
+    await selectDocumentGroup(tester, 'view');
+    await tapDocumentTool(tester, 'presentation');
+    await tester.tap(find.text('도구 설정'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('발표 시작'));
+    await tester.pumpAndSettle();
+    final script = find
+        .ancestor(
+          of: find.byType(SelectableText),
+          matching: find.byType(Material),
+        )
+        .first;
+    expect(
+      tester.getRect(find.byType(PageSurface)).bottom,
+      lessThanOrEqualTo(tester.getRect(script).top),
+    );
+    expect(
+      tester.getRect(find.byTooltip('이전')).overlaps(tester.getRect(script)),
+      false,
+    );
+    expect(
+      tester.getRect(find.byTooltip('다음')).overlaps(tester.getRect(script)),
+      false,
+    );
+    await captureReview(tester, 'connected-presentation-portrait');
+    expect(tester.takeException(), isNull);
+  });
+
+  for (final size in [const Size(800, 1100), const Size(1100, 800)]) {
+    testWidgets(
+      'optional tablet side tools preserve folder and document controls at $size',
+      (tester) async {
+        final c = WorkspaceController(
+          WorkspaceData(settings: {'portraitSideTools': true}),
+        );
+        c.addFolder('연구실');
+        final doc = c.addDocument('노트');
+        c.state('documents', false);
+        await mountConnected(tester, c, size: size);
+        expect(find.byTooltip('새 폴더'), findsOneWidget);
+        expect(tester.takeException(), isNull);
+        c.openDocument(doc.id);
+        await tester.pumpAndSettle();
+        await tester.tap(documentTool('ink'));
+        await tester.pumpAndSettle();
+        await tester.tap(documentTool('pen'));
+        await tester.pumpAndSettle();
+        expect(find.text('즐겨찾기'), findsOneWidget);
+        await captureReview(tester, 'connected-side-${size.width.toInt()}');
+        expect(tester.takeException(), isNull);
+      },
+    );
+  }
 
   for (final size in [
     const Size(360, 800),

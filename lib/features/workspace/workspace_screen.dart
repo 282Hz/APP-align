@@ -95,11 +95,18 @@ class _WorkspaceScreenState extends State<WorkspaceScreen>
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.paused ||
+        state == AppLifecycleState.hidden ||
+        state == AppLifecycleState.detached) {
+      c.commitInlineText?.call();
+      c.pendingBodyEditor = null;
+    }
     if (state != AppLifecycleState.resumed) c.flush();
   }
 
   @override
   Future<AppExitResponse> didRequestAppExit() async {
+    c.commitInlineText?.call();
     await c.flush();
     return AppExitResponse.exit;
   }
@@ -312,7 +319,11 @@ class _WorkspaceScreenState extends State<WorkspaceScreen>
                                               ? (document ? 0 : _layout.edge)
                                               : null,
                                           top: side ? 8 : null,
-                                          bottom: document ? 0 : _layout.edge,
+                                          bottom: side && !document
+                                              ? null
+                                              : document
+                                              ? 0
+                                              : _layout.edge,
                                           width: side
                                               ? (document
                                                     ? inset - 8
@@ -1136,6 +1147,7 @@ class _WorkspaceScreenState extends State<WorkspaceScreen>
   }
 
   void _selectTool(InkTool tool) {
+    if (tool != InkTool.text) c.commitInlineText?.call();
     if (c.laser) c.state('laser', false);
     c.setTool(tool);
   }
@@ -1159,43 +1171,46 @@ class _WorkspaceScreenState extends State<WorkspaceScreen>
           children: [
             SizedBox(
               height: 32,
-              child: Row(
-                children: [
-                  for (final (label, icon, action)
-                      in <(String, IconData, VoidCallback)>[
-                        (
-                          '새 폴더',
-                          Icons.create_new_folder_outlined,
-                          () => folderEditor(context, c),
-                        ),
-                        ('새 파일', Icons.note_add_outlined, _newDocument),
-                        ('가져오기', Icons.file_open_outlined, _import),
-                      ])
-                    Padding(
-                      padding: const EdgeInsets.only(right: 4),
-                      child: SizedBox(
-                        width: 86,
-                        child: Tooltip(
-                          message: label,
-                          child: MetalButton(
-                            onTap: action,
-                            label: label,
-                            child: Row(
-                              mainAxisAlignment: MainAxisAlignment.center,
-                              children: [
-                                Icon(icon, size: 14),
-                                const SizedBox(width: 4),
-                                Text(
-                                  label,
-                                  style: const TextStyle(fontSize: 12),
-                                ),
-                              ],
+              child: SingleChildScrollView(
+                scrollDirection: Axis.horizontal,
+                child: Row(
+                  children: [
+                    for (final (label, icon, action)
+                        in <(String, IconData, VoidCallback)>[
+                          (
+                            '새 폴더',
+                            Icons.create_new_folder_outlined,
+                            () => folderEditor(context, c),
+                          ),
+                          ('새 파일', Icons.note_add_outlined, _newDocument),
+                          ('가져오기', Icons.file_open_outlined, _import),
+                        ])
+                      Padding(
+                        padding: const EdgeInsets.only(right: 4),
+                        child: SizedBox(
+                          width: 86,
+                          child: Tooltip(
+                            message: label,
+                            child: MetalButton(
+                              onTap: action,
+                              label: label,
+                              child: Row(
+                                mainAxisAlignment: MainAxisAlignment.center,
+                                children: [
+                                  Icon(icon, size: 14),
+                                  const SizedBox(width: 4),
+                                  Text(
+                                    label,
+                                    style: const TextStyle(fontSize: 12),
+                                  ),
+                                ],
+                              ),
                             ),
                           ),
                         ),
                       ),
-                    ),
-                ],
+                  ],
+                ),
               ),
             ),
             const SizedBox(
@@ -1605,7 +1620,8 @@ class _WorkspaceScreenState extends State<WorkspaceScreen>
             scrollDirection: Axis.horizontal,
             child: Row(
               children: [
-                if (const ['pen', 'highlighter', 'shape'].contains(id)) ...[
+                if (const ['pen', 'highlighter', 'shape'].contains(id) ||
+                    id.startsWith('text-') && id != 'text-ocr') ...[
                   option('presets', '즐겨찾기', Icons.star_border),
                   const SizedBox(width: 6),
                 ],
@@ -2250,6 +2266,7 @@ class _WorkspaceScreenState extends State<WorkspaceScreen>
     InkTool.brush => Icons.brush,
     InkTool.pencil => Icons.edit,
     InkTool.crayon => Icons.draw,
+    InkTool.text => Icons.text_fields,
     InkTool.fountain => Icons.edit_note,
     _ => Icons.edit_outlined,
   };
@@ -2677,123 +2694,126 @@ class _WorkspaceScreenState extends State<WorkspaceScreen>
           );
           return Scaffold(
             appBar: AppBar(title: const Text('설정')),
-            body: SafeArea(
-              child: Center(
-                child: ConstrainedBox(
-                  constraints: const BoxConstraints(maxWidth: 720),
-                  child: ListView(
-                    children: [
-                      heading('화면과 조작'),
-                      toggle('dark', '다크 모드'),
-                      option('leftHand', '조작 방향', c.leftHand, const [
-                        (false, '오른손'),
-                        (true, '왼손'),
-                      ]),
-                      option(
-                        'toolSize',
-                        '도구 크기',
-                        number(c.settings['toolSize'], 48),
-                        const [(48.0, '기본'), (56.0, '크게'), (64.0, '더 크게')],
-                      ),
-                      toggle('portraitSideTools', '세로에서도 도구를 옆에 표시'),
-                      toggle('night', '문서 야간 모드'),
-                      heading('필기 환경'),
-                      toggle('palmRejection', '손바닥 방지', defaultValue: true),
-                      option(
-                        'inkSmoothing',
-                        '글씨 보정',
-                        c.settings['inkSmoothing'] as int? ??
-                            (c.settings['smooth'] == false ? 0 : 2),
-                        const [(0, '없음'), (1, '약'), (2, '보통'), (3, '강')],
-                      ),
-                      option(
-                        'inkInput',
-                        '필기 입력',
-                        c.settings['inkInput'] as String? ?? 'auto',
-                        const [
-                          ('auto', '자동'),
-                          ('pen', '스타일러스'),
-                          ('touch', '손가락'),
-                        ],
-                      ),
-                      heading('문서 기본값'),
-                      option(
-                        'defaultPaper',
-                        '기본 용지',
-                        c.settings['defaultPaper'] as String? ?? 'A4',
-                        const [('A4', 'A4'), ('A5', 'A5'), ('16:9', '16:9')],
-                      ),
-                      option(
-                        'defaultLandscape',
-                        '기본 용지 방향',
-                        c.settings['defaultLandscape'] as bool? ??
-                            (c.settings['defaultPaper'] == '16:9'),
-                        const [(false, '세로'), (true, '가로')],
-                      ),
-                      option(
-                        'defaultPaperColor',
-                        '기본 용지 색상',
-                        c.settings['defaultPaperColor'] as int? ?? 0xffffffff,
-                        const [
-                          (0xffffffff, '흰색'),
-                          (0xfff1e9d9, '아이보리'),
-                          (0xffd7dbe2, '회색'),
-                          (0xff292c2f, '검정'),
-                        ],
-                      ),
-                      ListTile(
-                        dense: true,
-                        title: const Text('기본 글꼴'),
-                        trailing: Text(
-                          const {
-                                'serif': '명조',
-                                'sans-serif': '고딕',
-                                'monospace': '고정 폭',
-                              }[c.settings['fontFamily']] ??
-                              c.settings['fontFamily'] as String? ??
-                              '시스템',
+            body: MetalLinkTarget(
+              name: 'panel',
+              child: SafeArea(
+                child: Center(
+                  child: ConstrainedBox(
+                    constraints: const BoxConstraints(maxWidth: 720),
+                    child: ListView(
+                      children: [
+                        heading('화면과 조작'),
+                        toggle('dark', '다크 모드'),
+                        option('leftHand', '조작 방향', c.leftHand, const [
+                          (false, '오른손'),
+                          (true, '왼손'),
+                        ]),
+                        option(
+                          'toolSize',
+                          '도구 크기',
+                          number(c.settings['toolSize'], 48),
+                          const [(48.0, '기본'), (56.0, '크게'), (64.0, '더 크게')],
                         ),
-                        onTap: () async {
-                          final value = await askText(
-                            context,
-                            '기본 글꼴',
-                            value: c.settings['fontFamily'] as String? ?? '',
-                            label: '설치된 글꼴 이름',
-                          );
-                          if (context.mounted && value != null) {
-                            c.setting('fontFamily', value);
-                            update(() {});
-                          }
-                        },
-                      ),
-                      option(
-                        'exportDefault',
-                        '내보내기 기본값',
-                        c.settings['exportDefault'] as String? ?? 'pdf',
-                        const [
-                          ('pdf', 'PDF'),
-                          ('pptx', 'PPTX'),
-                          ('png', 'PNG'),
-                          ('align', 'Align'),
-                        ],
-                      ),
-                      heading('데이터 및 정보'),
-                      ListTile(
-                        dense: true,
-                        title: const Text('백업 및 복원'),
-                        trailing: const Icon(Icons.chevron_right),
-                        onTap: _backup,
-                      ),
-                      ListTile(
-                        dense: true,
-                        title: const Text('사용 안내'),
-                        trailing: const Icon(Icons.chevron_right),
-                        onTap: _help,
-                      ),
-                      const SizedBox(height: 16),
-                      const Center(child: Text('ALIGN NOTES · by 282Hz')),
-                      const SizedBox(height: 24),
-                    ],
+                        toggle('portraitSideTools', '세로에서도 도구를 옆에 표시'),
+                        toggle('night', '문서 야간 모드'),
+                        heading('필기 환경'),
+                        toggle('palmRejection', '손바닥 방지', defaultValue: true),
+                        option(
+                          'inkSmoothing',
+                          '글씨 보정',
+                          c.settings['inkSmoothing'] as int? ??
+                              (c.settings['smooth'] == false ? 0 : 2),
+                          const [(0, '없음'), (1, '약'), (2, '보통'), (3, '강')],
+                        ),
+                        option(
+                          'inkInput',
+                          '필기 입력',
+                          c.settings['inkInput'] as String? ?? 'auto',
+                          const [
+                            ('auto', '자동'),
+                            ('pen', '스타일러스'),
+                            ('touch', '손가락'),
+                          ],
+                        ),
+                        heading('문서 기본값'),
+                        option(
+                          'defaultPaper',
+                          '기본 용지',
+                          c.settings['defaultPaper'] as String? ?? 'A4',
+                          const [('A4', 'A4'), ('A5', 'A5'), ('16:9', '16:9')],
+                        ),
+                        option(
+                          'defaultLandscape',
+                          '기본 용지 방향',
+                          c.settings['defaultLandscape'] as bool? ??
+                              (c.settings['defaultPaper'] == '16:9'),
+                          const [(false, '세로'), (true, '가로')],
+                        ),
+                        option(
+                          'defaultPaperColor',
+                          '기본 용지 색상',
+                          c.settings['defaultPaperColor'] as int? ?? 0xffffffff,
+                          const [
+                            (0xffffffff, '흰색'),
+                            (0xfff1e9d9, '아이보리'),
+                            (0xffd7dbe2, '회색'),
+                            (0xff292c2f, '검정'),
+                          ],
+                        ),
+                        ListTile(
+                          dense: true,
+                          title: const Text('기본 글꼴'),
+                          trailing: Text(
+                            const {
+                                  'serif': '명조',
+                                  'sans-serif': '고딕',
+                                  'monospace': '고정 폭',
+                                }[c.settings['fontFamily']] ??
+                                c.settings['fontFamily'] as String? ??
+                                '시스템',
+                          ),
+                          onTap: () async {
+                            final value = await askText(
+                              context,
+                              '기본 글꼴',
+                              value: c.settings['fontFamily'] as String? ?? '',
+                              label: '설치된 글꼴 이름',
+                            );
+                            if (context.mounted && value != null) {
+                              c.setting('fontFamily', value);
+                              update(() {});
+                            }
+                          },
+                        ),
+                        option(
+                          'exportDefault',
+                          '내보내기 기본값',
+                          c.settings['exportDefault'] as String? ?? 'pdf',
+                          const [
+                            ('pdf', 'PDF'),
+                            ('pptx', 'PPTX'),
+                            ('png', 'PNG'),
+                            ('align', 'Align'),
+                          ],
+                        ),
+                        heading('데이터 및 정보'),
+                        ListTile(
+                          dense: true,
+                          title: const Text('백업 및 복원'),
+                          trailing: const Icon(Icons.chevron_right),
+                          onTap: _backup,
+                        ),
+                        ListTile(
+                          dense: true,
+                          title: const Text('사용 안내'),
+                          trailing: const Icon(Icons.chevron_right),
+                          onTap: _help,
+                        ),
+                        const SizedBox(height: 16),
+                        const Center(child: Text('ALIGN NOTES · by 282Hz')),
+                        const SizedBox(height: 24),
+                      ],
+                    ),
                   ),
                 ),
               ),
@@ -3227,6 +3247,7 @@ class _WorkspaceScreenState extends State<WorkspaceScreen>
   }
 
   void _export() {
+    c.commitInlineText?.call();
     _closeFilter();
     setState(() {
       searching = false;
@@ -3585,6 +3606,7 @@ class _WorkspaceScreenState extends State<WorkspaceScreen>
     ],
   );
   void _pageSettings({BuildContext? anchor, bool side = false}) {
+    c.commitInlineText?.call();
     final doc = c.active;
     final current = c.page;
     if (doc == null || current == null) return;
