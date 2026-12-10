@@ -1,5 +1,5 @@
 name: PR 확인용 빌드
-run-name: PR #${{ inputs.pr_number }} · ${{ inputs.target }}
+run-name: 'PR #${{ inputs.pr_number }} · ${{ inputs.target }}'
 
 on:
   workflow_dispatch:
