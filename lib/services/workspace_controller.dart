@@ -380,6 +380,7 @@ class WorkspaceController extends ChangeNotifier {
       'shapeFillColor',
       'shapeSize',
       'shapeFillet',
+      'shapeRotation',
     ],
   };
 
@@ -531,6 +532,7 @@ class WorkspaceController extends ChangeNotifier {
     'shapeFillColor',
     'shapeSize',
     'shapeFillet',
+    'shapeRotation',
     'toolBeforeEraser',
   ];
 

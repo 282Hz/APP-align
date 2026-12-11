@@ -491,6 +491,7 @@ void main() {
     await mountConnected(tester, c);
 
     await tapDocumentTool(tester, 'presentation');
+    await tapToolControl(tester, toolControl('presentation', 'start'));
     await tapToolControl(tester, find.text('현재 쪽부터'));
     final script = find
         .ancestor(
@@ -530,7 +531,7 @@ void main() {
         c.openDocument(doc.id);
         await tester.pumpAndSettle();
         await openDocumentToolOptions(tester, 'pen');
-        expect(find.byKey(const ValueKey('floating-tool-pen')), findsOneWidget);
+        expect(floatingControls('pen'), findsOneWidget);
         expect(find.text('즐겨찾기'), findsNothing);
         await captureReview(tester, 'connected-side-${size.width.toInt()}');
         expect(tester.takeException(), isNull);

@@ -246,6 +246,7 @@ void main() {
       await setup(tester, c);
 
       await tapDocumentTool(tester, 'presentation');
+      await tapToolControl(tester, toolControl('presentation', 'start'));
       await tapToolControl(tester, find.text('현재 쪽부터'));
       await captureReview(tester, 'presentation');
       await tester.tap(find.byTooltip('대본'));
