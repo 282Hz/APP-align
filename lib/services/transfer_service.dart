@@ -13,6 +13,7 @@ import 'package:pdf/pdf.dart' as pdf;
 import 'package:pdf/widgets.dart' as pw;
 
 import '../core/ids.dart';
+import '../core/document_layout.dart';
 import '../core/document_text.dart';
 import '../core/image_tasks.dart';
 import '../features/document/page_surface.dart';
@@ -92,33 +93,25 @@ class TransferService {
       originalText = utf8
           .decode(bytes, allowMalformed: true)
           .replaceFirst(RegExp('^\uFEFF'), '');
-      final rows = originalText.replaceAll('\r\n', '\n').split('\n');
-      final wrapped = <String>[];
-      for (final row in rows) {
-        if (row.isEmpty) {
-          wrapped.add('');
-        } else {
-          final chars = row.characters.toList();
-          for (var start = 0; start < chars.length; start += 56) {
-            wrapped.add(chars.skip(start).take(56).join());
-          }
-        }
+      final page = NotePage();
+      final text = PageObject(
+        text: originalText.replaceAll('\r\n', '\n'),
+        body: true,
+        groupId: newId(),
+        annotation: true,
+        x: 38,
+        y: 42,
+        width: 519,
+        height: 755,
+        fontSize: 14,
+      );
+      final textDocument = NoteDocument(title: name, pages: [page]);
+      if (text.text.isEmpty) {
+        page.objects.add(text);
+      } else {
+        reflowBody(textDocument, page, text);
       }
-      pages = [
-        for (var start = 0; start < wrapped.length; start += 36)
-          NotePage(
-            objects: [
-              PageObject(
-                text: wrapped.skip(start).take(36).join('\n'),
-                x: 38,
-                y: 42,
-                width: 519,
-                height: 755,
-                fontSize: 14,
-              ),
-            ],
-          ),
-      ];
+      pages = textDocument.pages;
     } else if (['jpg', 'jpeg', 'png'].contains(ext)) {
       final object = await imageObject(bytes);
       pages = [
@@ -144,10 +137,45 @@ class TransferService {
     if (originalText != null) doc.metadata['originalText'] = originalText;
     if (originalPresentation != null) {
       doc.metadata['originalPresentation'] = originalPresentation;
+      doc.metadata['originalPageState'] = _pageState(doc);
       doc.metadata['importNotice'] =
           'PPTX 기본 객체를 가져왔습니다. 복잡한 서식·차트·효과는 원본과 다를 수 있습니다.';
     }
+    controller.changed();
     return doc;
+  }
+
+  Uint8List exportText(NoteDocument document) {
+    final segments = <String>[];
+    final bodyGroups = <String>{};
+    for (final page in document.pages) {
+      for (final object in page.objects.where(
+        (object) => object.kind == 'text',
+      )) {
+        final group = object.groupId;
+        if (object.body && group != null) {
+          if (bodyGroups.add(group))
+            segments.add(joinedBody(document, object).text);
+        } else {
+          segments.add(object.text);
+        }
+      }
+    }
+    var text = segments.join('\n');
+    final original = document.metadata['originalText'] as String?;
+    if (original != null && bodyGroups.isEmpty && segments.isNotEmpty) {
+      // Older imports inserted display-only line breaks after 56 graphemes.
+      final legacy = <String>[];
+      for (final row in original.replaceAll('\r\n', '\n').split('\n')) {
+        final characters = row.characters;
+        if (characters.isEmpty) legacy.add('');
+        for (var i = 0; i < characters.length; i += 56) {
+          legacy.add(characters.skip(i).take(56).join());
+        }
+      }
+      if (legacy.join('\n') == text) text = original;
+    }
+    return Uint8List.fromList(utf8.encode(text));
   }
 
   Future<PageObject> imageObject(
@@ -256,17 +284,34 @@ class TransferService {
     return result;
   }
 
-  Future<Uint8List> exportPdf(NoteDocument document, {GridPreset? grid}) async {
+  Future<Uint8List> exportPdf(
+    NoteDocument document, {
+    GridPreset? grid,
+    bool presentationSteps = true,
+  }) async {
     final slides =
         document.metadata['originalPresentation'] is String ||
         document.pages.any((p) => p.effects.isNotEmpty);
-    final pages = slides
+    final pages = slides && presentationSteps
         ? presentationPages(document).map((entry) => entry.page).toList()
         : document.pages;
     return _exportPdf(pages, presentation: slides, grid: grid);
   }
 
-  Uint8List exportScript(NoteDocument document) {
+  Uint8List exportScript(
+    NoteDocument document, {
+    bool presentationSteps = true,
+  }) {
+    if (!presentationSteps) {
+      return Uint8List.fromList(
+        utf8.encode(
+          [
+            for (final (index, page) in document.pages.indexed)
+              '슬라이드 ${index + 1}: ${page.script}',
+          ].join('\n\n'),
+        ),
+      );
+    }
     final slides = presentationPages(document);
     final text = [
       for (final (index, entry) in slides.indexed)
@@ -342,6 +387,7 @@ class TransferService {
       throw const FormatException('내보내기 페이지 수 불일치');
     for (var i = 0; i < pages.length; i++) {
       final p = pages[i], annots = <int>[];
+      writer.setPageTransition(ids[i], p);
       writer.addBackground(ids[i], p, grid: grid);
       for (final s in p.strokes)
         if (s.points.isNotEmpty) annots.add(writer.stroke(s, p.height));
@@ -535,12 +581,29 @@ class TransferService {
     }
   }
 
-  Future<Uint8List> exportPptx(NoteDocument doc, {GridPreset? grid}) =>
-      PptxService(pdfs.store).export(
-        doc,
-        (p) => renderPage(p, annotations: false, grid: grid),
-        renderObject: renderObject,
-      );
+  String _pageState(NoteDocument document) => sha256
+      .convert(
+        utf8.encode(
+          jsonEncode([for (final page in document.pages) page.toJson()]),
+        ),
+      )
+      .toString();
+
+  Future<Uint8List> exportPptx(NoteDocument doc, {GridPreset? grid}) async {
+    final original = doc.metadata['originalPresentation'];
+    if (grid == null &&
+        original is String &&
+        doc.metadata['originalPageState'] == _pageState(doc)) {
+      final file = pdfs.asset(original);
+      if (await file.exists()) return file.readAsBytes();
+    }
+    return PptxService(pdfs.store).export(
+      doc,
+      (p) => renderPage(p, annotations: false, grid: grid),
+      renderObject: renderObject,
+    );
+  }
+
   Future<Uint8List> exportImages(
     NoteDocument doc, {
     bool jpeg = false,

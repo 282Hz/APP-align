@@ -2,21 +2,35 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 Finder documentTool(String id) => find.byKey(ValueKey('tool-$id'));
+Finder toolControl(String tool, String id) =>
+    find.byKey(ValueKey('c-$tool-$id'));
+Finder floatingControls(String tool) =>
+    find.byKey(ValueKey('floating-controls-$tool'));
+Finder toolAdjustment(String tool, String id) =>
+    find.byKey(ValueKey('adjustment-$tool-$id'));
 
-Future<void> selectDocumentGroup(WidgetTester tester, String id) async {
-  await tester.tap(find.byKey(const ValueKey('open-document-tools')));
-  await tester.pumpAndSettle();
-  final tool = documentTool(id);
+Future<void> tapDocumentTool(WidgetTester tester, String id) async {
+  await tapToolControl(tester, documentTool(id));
+}
+
+Future<void> openDocumentToolOptions(WidgetTester tester, String id) async {
+  await tapToolControl(tester, documentTool('$id-options'));
+}
+
+Future<void> tapToolControl(WidgetTester tester, Finder tool) async {
   await tester.ensureVisible(tool);
-  await tester.tap(tool);
   await tester.pumpAndSettle();
-  await tester.tap(find.byTooltip('닫기'));
+  await tester.tap(tool);
   await tester.pumpAndSettle();
 }
 
-Future<void> tapDocumentTool(WidgetTester tester, String id) async {
-  final tool = documentTool(id);
-  await tester.ensureVisible(tool);
-  await tester.tap(tool);
-  await tester.pumpAndSettle();
+Future<void> activateTextTool(WidgetTester tester) async {
+  await tapDocumentTool(tester, 'insert');
+  await tapToolControl(tester, toolControl('insert', 'text'));
+}
+
+Future<void> openCharacterFormatting(WidgetTester tester) async {
+  await tapDocumentTool(tester, 'format');
+  await tapDocumentTool(tester, 'letters');
+  await tapToolControl(tester, toolControl('letters', 'style'));
 }

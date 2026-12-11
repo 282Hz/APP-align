@@ -64,6 +64,48 @@ class PdfAnnotations {
     final pages=RegExp(r'/Pages\s+(\d+)\s+\d+\s+R').firstMatch(object(root));
     if(pages==null)throw const FormatException('PDF 페이지 트리 누락');visit(int.parse(pages.group(1)!));return result;
   }
+  static final _transitionObject =
+      RegExp(r'/Trans\s*(<<[^<>]*>>|\d+\s+\d+\s+R)');
+
+  void readPageTransition(int pageId, NotePage page) {
+    final reference = _transitionObject.firstMatch(object(pageId))?.group(1);
+    if (reference == null) return;
+    final dictionary = reference.startsWith('<<')
+        ? reference
+        : object(int.parse(reference.split(RegExp(r'\s+')).first));
+    final style = RegExp(r'/S\s*/(\w+)').firstMatch(dictionary)?.group(1);
+    page.transition = switch (style) {
+      'Fade' => PageTransition.fade,
+      'Push' => PageTransition.push,
+      'Wipe' => PageTransition.wipe,
+      'Dissolve' => PageTransition.dissolve,
+      _ => PageTransition.none,
+    };
+    if (page.transition == PageTransition.none) return;
+    final seconds = double.tryParse(
+      RegExp(r'/D\s+([\d.]+)').firstMatch(dictionary)?.group(1) ?? '',
+    ) ?? 1;
+    page.transitionMilliseconds = (seconds * 1000).round().clamp(0, 60000);
+  }
+
+  void setPageTransition(int pageId, NotePage page) {
+    final original = object(pageId);
+    final dictionary = original.replaceFirst(_transitionObject, '');
+    if (page.transition == PageTransition.none) {
+      if (page.transitionEdited && original != dictionary) update(pageId, dictionary);
+      return;
+    }
+    final name = switch (page.transition) {
+      PageTransition.fade => 'Fade',
+      PageTransition.push => 'Push',
+      PageTransition.wipe => 'Wipe',
+      PageTransition.dissolve => 'Dissolve',
+      PageTransition.none => 'R',
+    };
+    final seconds = page.transitionMilliseconds / 1000;
+    update(pageId, inject(dictionary, '/Trans << /S /$name /D $seconds >>'));
+  }
+
   String rgb(int color)=>'${((color>>16)&255)/255} ${((color>>8)&255)/255} ${(color&255)/255}';
   String unicode(String value)=>'<FEFF${value.codeUnits.map((v)=>v.toRadixString(16).padLeft(4,'0')).join()}>';
   int stream(String dictionary,List<int> bytes)=>add('<< $dictionary /Length ${bytes.length} >>\nstream\n${latin1.decode(bytes)}\nendstream');

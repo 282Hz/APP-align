@@ -68,7 +68,8 @@ class PptxService {
         overrides.add('<Override PartName="/ppt/notesSlides/notesSlide$n.xml" ContentType="application/vnd.openxmlformats-officedocument.presentationml.notesSlide+xml"/>');}
       final group='<p:grpSp><p:nvGrpSpPr><p:cNvPr id="100000" name="Align page"/><p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr><p:grpSpPr><a:xfrm rot="${page.quarterTurns*5400000}"><a:off x="${_emu(dx+(page.displayWidth-page.width)*scale/2)}" y="${_emu(dy+(page.displayHeight-page.height)*scale/2)}"/><a:ext cx="${_emu(page.width*scale)}" cy="${_emu(page.height*scale)}"/><a:chOff x="0" y="0"/><a:chExt cx="${_emu(page.width)}" cy="${_emu(page.height)}"/></a:xfrm></p:grpSpPr>${shapes.join()}</p:grpSp>';
       final timing=_timing(page,ids);
-      put('ppt/slides/slide$n.xml',_xml('<p:sld xmlns:a="$_a" xmlns:r="$_r" xmlns:p="$_p"><p:cSld><p:bg><p:bgPr><a:solidFill><a:srgbClr val="${_color(page.paperColor)}"/></a:solidFill><a:effectLst/></p:bgPr></p:bg><p:spTree><p:nvGrpSpPr><p:cNvPr id="1" name=""/><p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr><p:grpSpPr/>$group</p:spTree></p:cSld><p:clrMapOvr><a:masterClrMapping/></p:clrMapOvr>$timing</p:sld>'));
+      final transition=_transition(page);
+      put('ppt/slides/slide$n.xml',_xml('<p:sld xmlns:a="$_a" xmlns:r="$_r" xmlns:p="$_p"><p:cSld><p:bg><p:bgPr><a:solidFill><a:srgbClr val="${_color(page.paperColor)}"/></a:solidFill><a:effectLst/></p:bgPr></p:bg><p:spTree><p:nvGrpSpPr><p:cNvPr id="1" name=""/><p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr><p:grpSpPr/>$group</p:spTree></p:cSld><p:clrMapOvr><a:masterClrMapping/></p:clrMapOvr>$transition$timing</p:sld>'));
       put('ppt/slides/_rels/slide$n.xml.rels',_rels(rels));
       overrides.add('<Override PartName="/ppt/slides/slide$n.xml" ContentType="application/vnd.openxmlformats-officedocument.presentationml.slide+xml"/>');
       slideIds.add('<p:sldId id="${256+i}" r:id="rId$n"/>');presentationRels.add(_rel('rId$n','slide','slides/slide$n.xml'));
@@ -95,6 +96,20 @@ class PptxService {
     // Kept in this service to avoid loading all source blobs during assembly.
     return File(path).readAsBytes();
   }
+  String _transition(NotePage page) {
+    final effect = switch (page.transition) {
+      PageTransition.none => '',
+      PageTransition.fade => '<p:fade/>',
+      PageTransition.push => '<p:push dir="l"/>',
+      PageTransition.wipe => '<p:wipe dir="r"/>',
+      PageTransition.dissolve => '<p:dissolve/>',
+    };
+    if (effect.isEmpty) return '';
+    final speed = page.transitionMilliseconds <= 250
+        ? 'fast' : page.transitionMilliseconds <= 500 ? 'med' : 'slow';
+    return '<p:transition spd="$speed" advClick="1">$effect</p:transition>';
+  }
+
   String _timing(NotePage page,Map<String,int> ids) {
     if(page.effects.isEmpty)return '';
     var id=2;final effects=<String>[];
@@ -122,6 +137,18 @@ class PptxService {
       final rid=slideId.getAttribute('id',namespace:_r),target=targets[rid];if(target==null)continue;
       final path=normalizePart('ppt',target),slide=xml(path);if(slide==null)continue;
       final page=NotePage(width:width,height:height);
+      final transition = slide.rootElement.childElements
+          .where((element) => element.name.local == 'transition').firstOrNull;
+      page.transition = switch (transition?.childElements.firstOrNull?.name.local) {
+        'fade' => PageTransition.fade,
+        'push' => PageTransition.push,
+        'wipe' => PageTransition.wipe,
+        'dissolve' => PageTransition.dissolve,
+        _ => PageTransition.none,
+      };
+      page.transitionMilliseconds = switch (transition?.getAttribute('spd')) {
+        'fast' => 250, 'slow' => 1000, _ => 500,
+      };
       final parent=path.substring(0,path.lastIndexOf('/')),filename=path.split('/').last;
       final relDoc=xml('$parent/_rels/$filename.rels');
       final rels={for(final e in relDoc?.descendants.whereType<XmlElement>().where((e)=>e.name.local=='Relationship')??<XmlElement>[])

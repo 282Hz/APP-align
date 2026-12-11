@@ -148,7 +148,7 @@ void main() {
     final c = WorkspaceController(WorkspaceData());
     c.addDocument('메모');
     await mountConnected(tester, c);
-    await selectDocumentGroup(tester, 'insert');
+
     await tapDocumentTool(tester, 'memo');
     expect(c.page!.objects, isEmpty);
     final at =
@@ -489,12 +489,10 @@ void main() {
     c.page!.script = '대본은 아래에서 읽습니다.';
     c.state('presentScript', true);
     await mountConnected(tester, c);
-    await selectDocumentGroup(tester, 'view');
+
     await tapDocumentTool(tester, 'presentation');
-    await tester.tap(find.text('도구 설정'));
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('발표 시작'));
-    await tester.pumpAndSettle();
+    await tapToolControl(tester, toolControl('presentation', 'start'));
+    await tapToolControl(tester, find.text('현재 쪽부터'));
     final script = find
         .ancestor(
           of: find.byType(SelectableText),
@@ -532,11 +530,9 @@ void main() {
         expect(tester.takeException(), isNull);
         c.openDocument(doc.id);
         await tester.pumpAndSettle();
-        await tester.tap(documentTool('ink'));
-        await tester.pumpAndSettle();
-        await tester.tap(documentTool('pen'));
-        await tester.pumpAndSettle();
-        expect(find.text('즐겨찾기'), findsOneWidget);
+        await openDocumentToolOptions(tester, 'pen');
+        expect(floatingControls('pen'), findsOneWidget);
+        expect(find.text('즐겨찾기'), findsNothing);
         await captureReview(tester, 'connected-side-${size.width.toInt()}');
         expect(tester.takeException(), isNull);
       },
@@ -549,19 +545,18 @@ void main() {
     const Size(800, 1100),
     const Size(1100, 800),
   ]) {
-    testWidgets('connected dock keeps two rows at $size', (tester) async {
+    testWidgets('connected dock keeps one row at $size', (tester) async {
       final c = WorkspaceController(WorkspaceData(settings: {'dark': true}));
       c.addDocument('긴 문서 이름을 줄여 표시하는 연구 노트');
       await mountConnected(tester, c, size: size);
-      await selectDocumentGroup(tester, 'ink');
+
       await tapDocumentTool(tester, 'highlighter');
       expect(
         tester.getSize(find.byKey(const ValueKey('document-tool-dock'))).height,
-        92,
+        52,
       );
-      final favorite = tester.getRect(find.text('즐겨찾기')),
-          settings = tester.getRect(find.text('도구 설정'));
-      expect(favorite.left, lessThan(settings.left));
+      expect(documentTool('highlighter-options'), findsOneWidget);
+      expect(find.text('즐겨찾기'), findsNothing);
       expect(find.byType(AlignLogo), findsOneWidget);
       await captureReview(
         tester,

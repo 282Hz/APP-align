@@ -296,20 +296,89 @@ Future<int?> colorPanel(
   BuildContext context,
   WorkspaceController c, {
   int? initial,
-}) async {
-  int selected = initial ?? c.color;
-  final custom = List<int>.from(c.settings['customColors'] ?? []);
-  final hex = TextEditingController(
-    text: selected.toRadixString(16).substring(2).toUpperCase(),
-  );
-  double hue = HSVColor.fromColor(Color(selected)).hue,
-      saturation = HSVColor.fromColor(Color(selected)).saturation,
-      value = HSVColor.fromColor(Color(selected)).value;
-  final result = await panel<int>(
-    context,
-    '색상',
-    (ctx) => StatefulBuilder(
-      builder: (context, set) => Column(
+}) => panel<int>(
+  context,
+  '색상',
+  (ctx) => ColorPalette(
+    controller: c,
+    initial: initial ?? c.color,
+    onApply: (color) => Navigator.pop(ctx, color),
+  ),
+);
+
+class ColorPalette extends StatefulWidget {
+  const ColorPalette({
+    super.key,
+    required this.controller,
+    required this.initial,
+    required this.onApply,
+  });
+  final WorkspaceController controller;
+  final int initial;
+  final ValueChanged<int> onApply;
+
+  @override
+  State<ColorPalette> createState() => _ColorPaletteState();
+}
+
+class _ColorPaletteState extends State<ColorPalette> {
+  late int selected;
+  late List<int> custom;
+  late double hue, saturation, value;
+  int? editingColor, replacingColor;
+  final hex = TextEditingController();
+
+  @override
+  void initState() {
+    super.initState();
+    custom = List<int>.from(widget.controller.settings['customColors'] ?? []);
+    _syncColor(widget.initial);
+  }
+
+  @override
+  void dispose() {
+    hex.dispose();
+    super.dispose();
+  }
+
+  void _syncColor(int color, {bool updateHex = true}) {
+    selected = color;
+    final hsv = HSVColor.fromColor(Color(color));
+    hue = hsv.hue;
+    saturation = hsv.saturation;
+    value = hsv.value;
+    if (updateHex)
+      hex.text = (color & 0xffffff)
+          .toRadixString(16)
+          .padLeft(6, '0')
+          .toUpperCase();
+  }
+
+  void _saveCustomColor(int color) {
+    final index = custom.indexOf(replacingColor ?? color);
+    if (replacingColor != null) custom.remove(replacingColor);
+    if (!baseColors.contains(color) && !custom.contains(color)) {
+      custom.insert(index < 0 ? custom.length : index, color);
+    }
+    replacingColor = null;
+    widget.controller.setting('customColors', List.of(custom));
+  }
+
+  void _apply(int color) {
+    if (replacingColor != null) _saveCustomColor(color);
+    final recent = List<int>.from(
+      widget.controller.settings['recentColors'] ?? [],
+    )..remove(color);
+    recent.insert(0, color);
+    widget.controller.setting('recentColors', recent.take(8).toList());
+    widget.onApply(color);
+  }
+
+  @override
+  Widget build(BuildContext context) => LayoutBuilder(
+    builder: (context, constraints) {
+      final spectrumWidth = math.min(300.0, constraints.maxWidth);
+      return Column(
         children: [
           Container(
             padding: const EdgeInsets.all(12),
@@ -324,44 +393,14 @@ Future<int?> colorPanel(
                 for (final color in {
                   ...baseColors,
                   ...custom,
-                  ...List<int>.from(c.settings['recentColors'] ?? []),
+                  ...List<int>.from(
+                    widget.controller.settings['recentColors'] ?? [],
+                  ),
                 })
                   GestureDetector(
-                    onTap: () => Navigator.pop(ctx, color),
+                    onTap: () => _apply(color),
                     onLongPress: custom.contains(color)
-                        ? () async {
-                            final answer = await panel<String>(
-                              context,
-                              '사용자 색상',
-                              (inner) => Column(
-                                children: [
-                                  ListTile(
-                                    title: const Text('수정'),
-                                    onTap: () => Navigator.pop(inner, 'edit'),
-                                  ),
-                                  ListTile(
-                                    title: const Text('삭제'),
-                                    onTap: () => Navigator.pop(inner, 'delete'),
-                                  ),
-                                ],
-                              ),
-                            );
-                            if (answer == 'delete') {
-                              custom.remove(color);
-                              c.setting('customColors', custom);
-                              set(() {});
-                            }
-                            if (answer == 'edit') {
-                              set(() {
-                                selected = color;
-                                hex.text = color
-                                    .toRadixString(16)
-                                    .substring(2)
-                                    .toUpperCase();
-                                custom.remove(color);
-                              });
-                            }
-                          }
+                        ? () => setState(() => editingColor = color)
                         : null,
                     child: Container(
                       width: 42,
@@ -377,24 +416,39 @@ Future<int?> colorPanel(
                     ),
                   ),
                 ToolButton(
-                  label: '색상 추가',
-                  icon: Icons.add,
-                  onTap: () {
-                    if (!baseColors.contains(selected) &&
-                        !custom.contains(selected))
-                      custom.add(selected);
-                    c.setting('customColors', custom);
-                    set(() {});
-                  },
+                  label: replacingColor == null ? '색상 추가' : '색상 수정 저장',
+                  icon: replacingColor == null ? Icons.add : Icons.check,
+                  onTap: () => setState(() => _saveCustomColor(selected)),
                 ),
               ],
             ),
           ),
+          if (editingColor case final color?)
+            Wrap(
+              children: [
+                TextButton(
+                  onPressed: () => setState(() {
+                    _syncColor(color);
+                    replacingColor = color;
+                    editingColor = null;
+                  }),
+                  child: const Text('수정'),
+                ),
+                TextButton(
+                  onPressed: () => setState(() {
+                    custom.remove(color);
+                    widget.controller.setting('customColors', List.of(custom));
+                    editingColor = null;
+                  }),
+                  child: const Text('삭제'),
+                ),
+              ],
+            ),
           const SizedBox(height: 14),
           GestureDetector(
             onPanDown: (d) {
-              set(() {
-                saturation = (d.localPosition.dx / 300).clamp(0, 1);
+              setState(() {
+                saturation = (d.localPosition.dx / spectrumWidth).clamp(0, 1);
                 value = 1 - (d.localPosition.dy / 120).clamp(0, 1);
                 selected = HSVColor.fromAHSV(
                   1,
@@ -409,8 +463,8 @@ Future<int?> colorPanel(
               });
             },
             onPanUpdate: (d) {
-              set(() {
-                saturation = (d.localPosition.dx / 300).clamp(0, 1);
+              setState(() {
+                saturation = (d.localPosition.dx / spectrumWidth).clamp(0, 1);
                 value = 1 - (d.localPosition.dy / 120).clamp(0, 1);
                 selected = HSVColor.fromAHSV(
                   1,
@@ -425,7 +479,7 @@ Future<int?> colorPanel(
               });
             },
             child: Container(
-              width: 300,
+              width: spectrumWidth,
               height: 120,
               decoration: BoxDecoration(
                 gradient: LinearGradient(
@@ -449,7 +503,7 @@ Future<int?> colorPanel(
           Slider(
             value: hue,
             max: 360,
-            onChanged: (v) => set(() {
+            onChanged: (v) => setState(() {
               hue = v;
               selected = HSVColor.fromAHSV(
                 1,
@@ -475,29 +529,23 @@ Future<int?> colorPanel(
                   onChanged: (v) {
                     final n = int.tryParse(v, radix: 16);
                     if (n != null && v.length == 6)
-                      set(() => selected = 0xff000000 | n);
+                      setState(
+                        () => _syncColor(0xff000000 | n, updateHex: false),
+                      );
                   },
                 ),
               ),
               const SizedBox(width: 12),
               FilledButton(
-                onPressed: () => Navigator.pop(ctx, selected),
+                onPressed: () => _apply(selected),
                 child: const Text('적용'),
               ),
             ],
           ),
         ],
-      ),
-    ),
+      );
+    },
   );
-  Future<void>.delayed(const Duration(milliseconds: 400), hex.dispose);
-  if (result != null) {
-    final recent = List<int>.from(c.settings['recentColors'] ?? [])
-      ..remove(result);
-    recent.insert(0, result);
-    c.setting('recentColors', recent.take(math.min(8, recent.length)).toList());
-  }
-  return result;
 }
 
 class ToolSizing extends InheritedWidget {

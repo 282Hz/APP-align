@@ -5,6 +5,7 @@ import 'package:flutter/gestures.dart';
 import 'package:flutter/services.dart';
 
 import '../../app/theme.dart';
+import '../../models/workspace.dart';
 import '../../services/pdf_service.dart';
 import '../../services/workspace_controller.dart';
 import '../../widgets/panels.dart';
@@ -15,11 +16,13 @@ class PresentationView extends StatefulWidget {
   final WorkspaceController controller;
   final PdfService? pdf;
   final VoidCallback onExit;
+  final bool previewTransition;
   const PresentationView({
     super.key,
     required this.controller,
     required this.onExit,
     this.pdf,
+    this.previewTransition = false,
   });
   @override
   State<PresentationView> createState() => _PresentationViewState();
@@ -29,6 +32,7 @@ class _PresentationViewState extends State<PresentationView> {
   WorkspaceController get c => widget.controller;
   int index = 0, step = 0;
   int _pageDirection = 1;
+  bool _initialPage = true;
   double _pageDrag = 0;
   bool chrome = true;
   double ratio = .35;
@@ -66,6 +70,7 @@ class _PresentationViewState extends State<PresentationView> {
         step++;
       } else if (index < c.active!.pages.length - 1) {
         _pageDirection = 1;
+        _initialPage = false;
         index++;
         step = 0;
         c.setPage(index);
@@ -81,6 +86,7 @@ class _PresentationViewState extends State<PresentationView> {
         step--;
       } else if (index > 0) {
         _pageDirection = -1;
+        _initialPage = false;
         index--;
         step = c.active!.pages[index].effects.length;
         c.setPage(index);
@@ -94,6 +100,78 @@ class _PresentationViewState extends State<PresentationView> {
     automatic?.cancel();
     super.dispose();
   }
+
+  Widget _slideWithTransition(String documentId, NotePage page) {
+    final duration =
+        MediaQuery.disableAnimationsOf(context) ||
+            page.transition == PageTransition.none
+        ? Duration.zero
+        : Duration(milliseconds: page.transitionMilliseconds);
+    final slide = RotatedBox(
+      key: ValueKey(page.id),
+      quarterTurns: page.quarterTurns,
+      child: PageSurface(
+        controller: c,
+        documentId: documentId,
+        pageId: page.id,
+        pdf: widget.pdf,
+        presenting: true,
+        effectStep: step,
+      ),
+    );
+    if (_initialPage && widget.previewTransition && duration > Duration.zero) {
+      return TweenAnimationBuilder<double>(
+        tween: Tween(begin: 0, end: 1),
+        duration: duration,
+        builder: (_, value, child) =>
+            _transitionEffect(page.transition, value, 1, child!),
+        child: slide,
+      );
+    }
+    return AnimatedSwitcher(
+      duration: duration,
+      switchInCurve: Curves.easeOutCubic,
+      transitionBuilder: (child, animation) => AnimatedBuilder(
+        animation: animation,
+        builder: (_, child) {
+          final outgoing = animation.status == AnimationStatus.reverse;
+          if (outgoing &&
+              const {
+                PageTransition.wipe,
+                PageTransition.dissolve,
+              }.contains(page.transition)) {
+            return child!;
+          }
+          return _transitionEffect(
+            page.transition,
+            animation.value,
+            outgoing ? -_pageDirection : _pageDirection,
+            child!,
+          );
+        },
+        child: child,
+      ),
+      child: slide,
+    );
+  }
+
+  Widget _transitionEffect(
+    PageTransition kind,
+    double progress,
+    int direction,
+    Widget child,
+  ) => switch (kind) {
+    PageTransition.none => child,
+    PageTransition.fade => Opacity(opacity: progress, child: child),
+    PageTransition.push => FractionalTranslation(
+      translation: Offset(direction * (1 - progress), 0),
+      child: child,
+    ),
+    PageTransition.wipe || PageTransition.dissolve => ClipPath(
+      clipper: _TransitionClip(kind, progress, direction),
+      child: child,
+    ),
+  };
 
   @override
   Widget build(BuildContext context) {
@@ -127,44 +205,7 @@ class _PresentationViewState extends State<PresentationView> {
         child: Center(
           child: AspectRatio(
             aspectRatio: page.displayWidth / page.displayHeight,
-            child: ClipRect(
-              child: AnimatedSwitcher(
-                duration: MediaQuery.disableAnimationsOf(context)
-                    ? Duration.zero
-                    : motion,
-                switchInCurve: Curves.easeOutCubic,
-                switchOutCurve: Curves.easeOutCubic,
-                transitionBuilder: (child, animation) {
-                  final direction = _pageDirection;
-                  return AnimatedBuilder(
-                    animation: animation,
-                    child: child,
-                    builder: (context, child) => Opacity(
-                      opacity: animation.value,
-                      child: Transform.translate(
-                        offset: Offset(
-                          direction * 22 * (1 - animation.value),
-                          0,
-                        ),
-                        child: child,
-                      ),
-                    ),
-                  );
-                },
-                child: RotatedBox(
-                  key: ValueKey(page.id),
-                  quarterTurns: page.quarterTurns,
-                  child: PageSurface(
-                    controller: c,
-                    documentId: doc.id,
-                    pageId: page.id,
-                    pdf: widget.pdf,
-                    presenting: true,
-                    effectStep: step,
-                  ),
-                ),
-              ),
-            ),
+            child: ClipRect(child: _slideWithTransition(doc.id, page)),
           ),
         ),
       ),
@@ -451,3 +492,48 @@ Future<void> laserSettings(BuildContext context, WorkspaceController c) =>
         ],
       ),
     );
+
+class _TransitionClip extends CustomClipper<Path> {
+  const _TransitionClip(this.kind, this.progress, this.direction);
+
+  final PageTransition kind;
+  final double progress;
+  final int direction;
+
+  @override
+  Path getClip(Size size) {
+    if (kind == PageTransition.wipe) {
+      final width = size.width * progress;
+      return Path()..addRect(
+        Rect.fromLTWH(
+          direction > 0 ? 0 : size.width - width,
+          0,
+          width,
+          size.height,
+        ),
+      );
+    }
+    final path = Path();
+    const columns = 16, rows = 12, count = columns * rows;
+    final width = size.width / columns, height = size.height / rows;
+    for (var i = 0; i < (progress * count).round(); i++) {
+      // The stride is coprime with the tile count so each tile appears once.
+      final tile = (i * 53) % count;
+      path.addRect(
+        Rect.fromLTWH(
+          (tile % columns) * width,
+          (tile ~/ columns) * height,
+          width,
+          height,
+        ),
+      );
+    }
+    return path;
+  }
+
+  @override
+  bool shouldReclip(_TransitionClip old) =>
+      old.kind != kind ||
+      old.progress != progress ||
+      old.direction != direction;
+}

@@ -238,6 +238,30 @@ class DocumentTextController extends TextEditingController {
     return true;
   }
 
+  void applyParagraphStyle(double size, bool bold) {
+    final lines = _selectedLines();
+    if (lines == null) return;
+    final previous = selection;
+    final end = lines.start + lines.lines.join('\n').length;
+    if (end == lines.start) return;
+    selection = TextSelection(baseOffset: lines.start, extentOffset: end);
+    apply('textSize', size);
+    apply('textBold', bold);
+    selection = previous;
+  }
+
+  void replaceSelection(String replacement) {
+    final range = selection.isValid
+        ? selection
+        : TextSelection.collapsed(offset: text.length);
+    value = TextEditingValue(
+      text: text.replaceRange(range.start, range.end, replacement),
+      selection: TextSelection.collapsed(
+        offset: range.start + replacement.length,
+      ),
+    );
+  }
+
   void resetSelectedStyle() {
     final r = selection;
     if (!r.isValid || r.isCollapsed) return;
@@ -326,15 +350,16 @@ class DocumentTextController extends TextEditingController {
   void toggleLinePrefix(String mode) {
     final target = _selectedLines();
     if (target == null) return;
-    final remove = hasLinePrefix(mode);
+    final remove = mode == 'outdent' || mode != 'indent' && hasLinePrefix(mode);
     var base = selection.baseOffset, extent = selection.extentOffset;
     var position = target.start + target.lines.join('\n').length;
     for (var index = target.lines.length - 1; index >= 0; index--) {
       final line = target.lines[index];
       position -= line.length;
       final indentation = _indent.firstMatch(line)?.end ?? 0;
-      final insertion = mode == 'indent' ? position : position + indentation;
-      final length = mode == 'indent'
+      final indentationCommand = mode == 'indent' || mode == 'outdent';
+      final insertion = indentationCommand ? position : position + indentation;
+      final length = indentationCommand
           ? (remove ? indentation : 0)
           : (_list.firstMatch(line.substring(indentation))?.end ?? 0);
       final prefix = remove

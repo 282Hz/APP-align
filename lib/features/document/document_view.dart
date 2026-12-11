@@ -53,7 +53,7 @@ class DocumentViewState extends State<DocumentView>
   WorkspaceController get c => widget.controller;
   late ScrollController scroll;
   final transform = TransformationController();
-  final _pageKeys = <String, GlobalKey>{};
+  final _pageKeys = <String, GlobalKey<PageSurfaceState>>{};
   Timer? saveTimer;
   double _previous = 0, renderWidth = 700;
   int _requested = -1;
@@ -85,6 +85,9 @@ class DocumentViewState extends State<DocumentView>
   Offset? _zoomScene;
   String get _scrollKey => widget.readOnly ? 'referenceScroll' : 'scroll';
   String get _zoomKey => widget.readOnly ? 'referenceZoom' : 'zoom';
+
+  void cropImage(String pageId, PageObject object) =>
+      _pageKeys[pageId]?.currentState?.cropImage(object);
 
   Rect visiblePageBounds(NotePage page) {
     final full = Offset.zero & Size(page.width, page.height);
@@ -569,7 +572,10 @@ class DocumentViewState extends State<DocumentView>
                                                   ? ValueKey(p.id)
                                                   : _pageKeys.putIfAbsent(
                                                       p.id,
-                                                      GlobalKey.new,
+                                                      GlobalKey<
+                                                            PageSurfaceState
+                                                          >
+                                                          .new,
                                                     ),
                                               controller: c,
                                               documentId: doc.id,
