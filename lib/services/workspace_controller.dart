@@ -59,13 +59,19 @@ class WorkspaceController extends ChangeNotifier {
   bool get dark => settings['dark'] == true;
   double get bWidth => number(session['bWidth'], 100);
   bool get bVisible => session['bVisible'] != false;
-  InkTool get tool => InkTool.values.byName(settings['tool'] ?? 'pen');
+  InkTool get tool {
+    final selected = InkTool.values.byName(settings['tool'] ?? 'pen');
+    return active?.isPlainText == true && selected != InkTool.hand
+        ? InkTool.text
+        : selected;
+  }
+
   int get color => settings['color'] ?? 0xff29333d;
   double get width => number(settings['width'], 2.2);
   bool get locked => session['locked'] == true;
   bool get hideInk => session['hideInk'] == true;
   bool get hideBackground => session['hideBackground'] == true;
-  bool get laser => session['laser'] == true;
+  bool get laser => active?.isPlainText != true && session['laser'] == true;
   bool get guides => settings['guides'] == true;
   String get shape => settings['shape'] ?? 'rectangle';
   GridPreset? gridFor(String documentId) {
@@ -284,6 +290,33 @@ class WorkspaceController extends ChangeNotifier {
         group;
   }
 
+  Object? inkOption(InkTool group, String key) {
+    if (toolGroup(tool) == group) return settings[key];
+    final saved = (settings['toolOptions'] as Map?)?[group.name] as Map?;
+    return saved?[key] ??
+        switch (key) {
+          'color' => group == InkTool.highlighter ? 0xfff2d34f : 0xff29333d,
+          'width' => group == InkTool.highlighter ? 12.0 : 2.2,
+          _ => null,
+        };
+  }
+
+  void setInkOption(InkTool group, String key, Object value) {
+    if (locked) return;
+    if (toolGroup(tool) == group) {
+      if (key == 'tool') {
+        setTool(InkTool.values.byName(value as String));
+      } else {
+        setting(key, value);
+      }
+      return;
+    }
+    final options = settings['toolOptions'] ??= <String, dynamic>{};
+    final saved = (options[group.name] as Map?) ?? const {};
+    options[group.name] = {...saved, key: value};
+    changed();
+  }
+
   InkTool get toolBeforeEraser =>
       InkTool.values
           .where(
@@ -295,13 +328,18 @@ class WorkspaceController extends ChangeNotifier {
       lastTool(InkTool.pen);
 
   void setTool(InkTool value) {
-    if (tool == value) return;
+    if (active?.isPlainText == true &&
+        value != InkTool.text &&
+        value != InkTool.hand)
+      return;
+    final stored = InkTool.values.byName(settings['tool'] ?? 'pen');
+    if (stored == value) return;
     if (value == InkTool.eraser) settings['toolBeforeEraser'] = tool.name;
     final group = toolGroup(value);
-    final previous = toolGroup(tool);
+    final previous = toolGroup(stored);
     final options = settings['toolOptions'] ??= <String, dynamic>{};
     options[previous.name] = {
-      'tool': tool.name,
+      'tool': stored.name,
       'color': color,
       'width': width,
     };

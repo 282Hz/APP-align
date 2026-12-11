@@ -82,9 +82,9 @@ void main() {
       await mount(tester, c, const Size(1280, 800));
       expect(find.byTooltip('공유'), findsOneWidget);
       await captureReview(tester, 'document-$left');
-      await selectDocumentGroup(tester, 'edit');
+
       await tapDocumentTool(tester, 'pages');
-      expect(find.text('페이지 편집'), findsOneWidget);
+      expect(find.text('쪽 관리').hitTestable(), findsOneWidget);
       await captureReview(tester, 'pages-$left');
       expect(tester.takeException(), isNull);
       final before = c.active!.pages.length;
@@ -217,21 +217,20 @@ void main() {
     addTearDown(tester.view.resetPhysicalSize);
     addTearDown(tester.view.resetDevicePixelRatio);
     await mount(tester, c, const Size(915, 412));
-    await selectDocumentGroup(tester, 'ink');
-    final pen = find.byTooltip('펜');
+
+    final pen = documentTool('pen');
     await tester.tap(pen);
     await tester.pump(const Duration(milliseconds: 350));
     await tester.pumpAndSettle();
     expect(find.text('밑줄 자동 인식'), findsNothing);
     final document = find.byKey(const ValueKey('document-viewport'));
     final documentBounds = tester.getRect(document);
-    await tester.tap(find.text('도구 설정'));
-    await tester.pumpAndSettle();
+    await openDocumentToolOptions(tester, 'pen');
     expect(find.text('펜 종류'), findsOneWidget);
-    final panel = find.byKey(const ValueKey('big-b'));
+    final panel = find.byKey(const ValueKey('floating-tool-pen'));
     expect(tester.getRect(document), documentBounds);
     expect(tester.getRect(panel).right, lessThanOrEqualTo(915));
-    expect(tester.getSize(panel).width, 915);
+    expect(tester.getRect(panel).left, greaterThan(tester.getRect(pen).right));
     await captureReview(tester, 'compact-pen-landscape-dark');
     await tester.tap(find.byTooltip('닫기'));
     await tester.pumpAndSettle();
@@ -265,14 +264,13 @@ void main() {
       addTearDown(tester.view.resetPhysicalSize);
       addTearDown(tester.view.resetDevicePixelRatio);
       await mount(tester, c, const Size(375, 800));
-      await selectDocumentGroup(tester, 'view');
+
       final viewport = find.byKey(const ValueKey('document-viewport')),
           bounds = tester.getRect(
             find.byKey(const ValueKey('document-viewport')),
           );
-      await tapDocumentTool(tester, 'grid');
-      await tester.tap(find.text('도구 설정'));
-      await tester.pumpAndSettle();
+      await tapDocumentTool(tester, 'view');
+      await tapToolControl(tester, find.text('용지 설정'));
       expect(find.text('그리드 설정'), findsNothing);
       expect(find.text('용지 설정'), findsOneWidget);
       await tester.ensureVisible(find.text('용지 옵션'));
@@ -314,7 +312,10 @@ void main() {
     await tester.pumpAndSettle();
     final panel = find.byKey(const ValueKey('big-b'));
     expect(tester.getRect(panel).left, 0);
-    await tapDocumentTool(tester, 'highlighter');
+    await tapToolControl(
+      tester,
+      find.byKey(const ValueKey('all-tool-action-highlighter')),
+    );
     expect(c.tool, InkTool.highlighter);
     await captureReview(tester, 'landscape-left-highlight');
     await tester.binding.handlePopRoute();
@@ -378,10 +379,10 @@ void main() {
     await mount(tester, c, const Size(390, 844));
     expect(find.byTooltip('문서'), findsNothing);
     expect(find.byTooltip('폴더'), findsNothing);
-    expect(find.byKey(const ValueKey('main-tools')), findsOneWidget);
-    expect(documentTool('move').hitTestable(), findsOneWidget);
+    expect(find.byKey(const ValueKey('document-tool-dock')), findsOneWidget);
+    expect(documentTool('pen').hitTestable(), findsOneWidget);
     expect(documentTool('insert'), findsOneWidget);
-    await selectDocumentGroup(tester, 'insert');
+
     await tester.ensureVisible(documentTool('equation'));
     await tester.pumpAndSettle();
     expect(documentTool('equation').hitTestable(), findsOneWidget);
@@ -421,11 +422,11 @@ void main() {
         await mount(tester, c, size);
         final landscape = size.width > size.height;
         final dock = find.byKey(const ValueKey('document-tool-dock'));
-        await selectDocumentGroup(tester, 'ink');
+
         expect(dock, findsOneWidget);
         expect(tester.getSize(dock).height, 92);
         expect(tester.getSize(dock).width, size.width);
-        await tester.tap(find.byTooltip('펜'));
+        await tester.tap(documentTool('pen'));
         await tester.pumpAndSettle();
         await captureReview(
           tester,
@@ -434,7 +435,7 @@ void main() {
               '-' +
               left.toString(),
         );
-        await selectDocumentGroup(tester, 'edit');
+
         await tester.tap(find.byTooltip('페이지'));
         await tester.pumpAndSettle();
         final originalWidth = tester
@@ -477,7 +478,7 @@ void main() {
     addTearDown(tester.view.resetDevicePixelRatio);
     addTearDown(tester.view.resetViewInsets);
     await mount(tester, c, const Size(390, 844));
-    await selectDocumentGroup(tester, 'text');
+    await activateTextTool(tester);
     final viewport = tester.getRect(
       find.byKey(const ValueKey('document-viewport')),
     );
@@ -485,9 +486,7 @@ void main() {
     await tester.pump(const Duration(milliseconds: 350));
     await tester.pumpAndSettle();
     await tester.enterText(find.byType(TextField), '새 본문');
-    await tapDocumentTool(tester, 'text-format');
-    await tester.tap(find.text('도구 설정'));
-    await tester.pumpAndSettle();
+    await openCharacterFormatting(tester);
     await tester.ensureVisible(find.text('굵게'));
     await tester.tap(find.text('굵게'));
     await tester.pumpAndSettle();
@@ -528,7 +527,7 @@ void main() {
     addTearDown(tester.view.resetPhysicalSize);
     addTearDown(tester.view.resetDevicePixelRatio);
     await mount(tester, c, const Size(390, 844));
-    await selectDocumentGroup(tester, 'text');
+    await activateTextTool(tester);
     final viewport = tester.getRect(
       find.byKey(const ValueKey('document-viewport')),
     );
@@ -541,9 +540,7 @@ void main() {
       baseOffset: 0,
       extentOffset: 2,
     );
-    await tapDocumentTool(tester, 'text-format');
-    await tester.tap(find.text('도구 설정'));
-    await tester.pumpAndSettle();
+    await openCharacterFormatting(tester);
     await tester.ensureVisible(find.text('굵게'));
     await tester.tap(find.text('굵게'));
     await tester.pumpAndSettle();
@@ -653,32 +650,19 @@ void main() {
     expect(c.tabs, tabs);
   });
 
-  testWidgets('swiping past the last tool browses without switching ink mode', (
-    tester,
-  ) async {
+  testWidgets('horizontal tool browsing keeps the active pen', (tester) async {
     final c = fixture(documents: true);
     addTearDown(c.dispose);
     addTearDown(tester.view.resetPhysicalSize);
     addTearDown(tester.view.resetDevicePixelRatio);
     await mount(tester, c, const Size(390, 844));
-    await selectDocumentGroup(tester, 'ink');
-    await tester.tap(find.byTooltip('펜'));
+    await tapDocumentTool(tester, 'pen');
+    final dock = find.byKey(const ValueKey('document-tool-dock'));
+    await tester.dragFrom(tester.getCenter(dock), const Offset(-325, 0));
     await tester.pumpAndSettle();
-    final heldTool = c.tool;
-    final dock = find.byKey(const ValueKey('main-tools'));
-    final firstDrag = await tester.startGesture(tester.getCenter(dock));
-    await firstDrag.moveBy(const Offset(-20, 0));
-    await firstDrag.moveBy(const Offset(-270, 0));
-    await tester.pump();
-    expect(c.session['toolCategory'], 'ink');
-    expect(find.text('메모'), findsOneWidget);
+    expect(c.tool, InkTool.pen);
+    expect(documentTool('shape').hitTestable(), findsOneWidget);
     await captureReview(tester, '00-phone-tool-edge');
-    await firstDrag.up();
-    await tester.pumpAndSettle();
-    await tester.ensureVisible(documentTool('equation'));
-    await tester.pumpAndSettle();
-    expect(documentTool('equation').hitTestable(), findsOneWidget);
-    expect(c.tool, heldTool);
     expect(tester.takeException(), isNull);
   });
 
@@ -698,14 +682,15 @@ void main() {
       }
 
       Future<void> openTool(String id, String capture) async {
-        await tapDocumentTool(tester, id);
-        await tester.tap(find.text('도구 설정'));
-        await tester.pumpAndSettle();
-        expect(find.byKey(const ValueKey('big-b')), findsOneWidget);
+        if (id == 'insert') {
+          await tapDocumentTool(tester, id);
+        } else {
+          await openDocumentToolOptions(tester, id);
+        }
+        expect(find.byKey(ValueKey('floating-tool-$id')), findsOneWidget);
         await captureReview(tester, capture);
       }
 
-      await selectDocumentGroup(tester, 'ink');
       await openTool('pen', '00-pen-settings-empty');
       expect(find.text('시험 필기'), findsNothing);
       expect(find.byTooltip('예시 다시 보기'), findsOneWidget);
@@ -721,18 +706,14 @@ void main() {
       await tester.pumpAndSettle();
       expect(c.settings['highlightAuto'], false);
       await tap('닫기');
-      await openTool('laser', 'design-laser-settings');
-      expect(find.text('궤적'), findsOneWidget);
-      expect(find.text('지속 시간'), findsNothing);
-      await tap('닫기');
       await openTool('eraser', 'design-eraser-settings');
       await tap('닫기');
-      await selectDocumentGroup(tester, 'insert');
+
       await openTool('shape', 'design-shape-settings');
       await tap('닫기');
       await openTool('import', 'design-image-tools');
       await tap('닫기');
-      await selectDocumentGroup(tester, 'edit');
+
       await openTool('paper', '00-paper-settings');
       await tester.tap(find.text('A5'));
       await tester.pumpAndSettle();
@@ -766,16 +747,19 @@ void main() {
       final grip = find.byKey(const ValueKey('b-panel-grip'));
       final panel = find.byKey(const ValueKey('big-b'));
       final mini = find.byKey(const ValueKey('open-document-tools'));
-      await tester.drag(mini, const Offset(0, -65));
+      await tester.tap(mini);
       await tester.pumpAndSettle();
       final normal = tester.getSize(panel).height;
       await captureReview(tester, 'phone-tool-selector');
       await tester.drag(grip, const Offset(0, -115));
       await tester.pumpAndSettle();
       expect(tester.getSize(panel).height, greaterThan(normal));
-      await tapDocumentTool(tester, 'highlighter');
+      await tapToolControl(
+        tester,
+        find.byKey(const ValueKey('all-tool-action-highlighter')),
+      );
       expect(c.tool, InkTool.highlighter);
-      expect(find.text('즐겨찾기').hitTestable(), findsOneWidget);
+      expect(find.text('즐겨찾기'), findsNothing);
       await captureReview(tester, 'phone-tool-selector-full');
       await tester.drag(grip, const Offset(0, 110));
       await tester.pumpAndSettle();
@@ -789,36 +773,34 @@ void main() {
     },
   );
 
-  testWidgets(
-    'reversing a tool swipe reveals the previous tail and the groups cycle',
-    (tester) async {
-      final c = fixture(documents: true);
-      addTearDown(c.dispose);
-      addTearDown(tester.view.resetPhysicalSize);
-      addTearDown(tester.view.resetDevicePixelRatio);
-      await mount(tester, c, const Size(390, 844));
-      final strip = find.byKey(const ValueKey('main-tools'));
-      await tester.drag(strip, const Offset(185, 0));
-      await tester.pumpAndSettle();
-      expect(c.session['toolCategory'], 'view');
-      await tester.drag(strip, const Offset(-185, 0));
-      await tester.pumpAndSettle();
-      expect(c.session['toolCategory'], 'move');
-      await selectDocumentGroup(tester, 'ink');
-      final swipe = await tester.startGesture(tester.getCenter(strip));
-      await swipe.moveBy(const Offset(140, 0));
-      await tester.pump();
-      expect(find.text('인식'), findsOneWidget);
-      await swipe.cancel();
-      await tester.pumpAndSettle();
-      expect(c.session['toolCategory'], 'ink');
-      await tester.drag(strip, const Offset(185, 0));
-      await tester.pumpAndSettle();
-      expect(c.session['toolCategory'], 'text');
-      expect(documentTool('text-ocr').hitTestable(), findsOneWidget);
-      expect(documentTool('text').hitTestable(), findsOneWidget);
-    },
-  );
+  testWidgets('TXT only expands the paragraph and character categories', (
+    tester,
+  ) async {
+    final c = fixture(documents: true);
+    c.active!.metadata['originalFormat'] = 'TXT';
+    addTearDown(c.dispose);
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    await mount(tester, c, const Size(915, 500));
+    expect(documentTool('pen'), findsNothing);
+    expect(documentTool('effects'), findsNothing);
+    expect(documentTool('paragraph'), findsNothing);
+    await tapDocumentTool(tester, 'format');
+    expect(
+      tester.getRect(documentTool('paragraph')).left,
+      greaterThan(tester.getRect(documentTool('format')).right),
+    );
+    await tapDocumentTool(tester, 'paragraph');
+    expect(
+      find.byKey(const ValueKey('floating-tool-paragraph')),
+      findsOneWidget,
+    );
+    expect(find.text('제목'), findsOneWidget);
+    expect(find.text('굵게'), findsNothing);
+    await tapDocumentTool(tester, 'letters');
+    expect(find.byKey(const ValueKey('floating-tool-paragraph')), findsNothing);
+    expect(find.text('굵게'), findsOneWidget);
+  });
 
   testWidgets(
     'a shape gesture stamps at fixed intervals and undoes as one edit',
@@ -828,7 +810,7 @@ void main() {
       addTearDown(tester.view.resetPhysicalSize);
       addTearDown(tester.view.resetDevicePixelRatio);
       await mount(tester, c, const Size(390, 844));
-      await selectDocumentGroup(tester, 'insert');
+
       await tapDocumentTool(tester, 'shape');
       c.setting('shape', 'star');
       c.setting('shapeSize', 35.0);
@@ -883,7 +865,7 @@ void main() {
       addTearDown(tester.view.resetPhysicalSize);
       addTearDown(tester.view.resetDevicePixelRatio);
       await mount(tester, c, const Size(412, 915));
-      await selectDocumentGroup(tester, 'edit');
+
       await tapDocumentTool(tester, 'pages');
       await tester.tap(find.byTooltip('페이지 창 확대'));
       await tester.pumpAndSettle();

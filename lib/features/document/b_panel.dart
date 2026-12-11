@@ -116,9 +116,9 @@ class _BPanelState extends State<BPanel> {
                 Expanded(
                   child: Text(
                     script
-                        ? '대본'
+                        ? '발표 대본'
                         : isDoc
-                        ? '페이지 편집'
+                        ? '쪽 관리'
                         : '폴더',
                     style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700),
                   ),
@@ -197,43 +197,67 @@ class _BPanelState extends State<BPanel> {
                 padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
                 child: Row(
                   children: [
-                    _pageAction('삽입', Icons.add, c.locked ? null : _insertMenu),
-                    _pageAction(
-                      '복제',
-                      Icons.copy_outlined,
-                      c.locked ? null : () => c.duplicatePages(_ids),
-                    ),
-                    _pageAction(
-                      '회전',
-                      Icons.rotate_right,
-                      c.locked
-                          ? null
-                          : () {
-                              c.checkpoint();
-                              for (final page in c.active!.pages.where(
-                                (page) => _ids.contains(page.id),
-                              )) {
-                                page.quarterTurns = (page.quarterTurns + 1) % 4;
-                              }
-                              c.changed();
-                            },
-                    ),
+                    if (c.active?.isPdf == true)
+                      _pageAction(
+                        'PDF 삽입',
+                        Icons.add,
+                        c.locked ? null : widget.onImport,
+                      )
+                    else if (c.active?.sourceExtension == 'pptx')
+                      _pageAction(
+                        '슬라이드 추가',
+                        Icons.add,
+                        c.locked ? null : widget.onNewPage,
+                      )
+                    else
+                      _pageAction(
+                        '삽입',
+                        Icons.add,
+                        c.locked ? null : _insertMenu,
+                      ),
+                    if (c.active?.isPdf != true)
+                      _pageAction(
+                        '복제',
+                        Icons.copy_outlined,
+                        c.locked ? null : () => c.duplicatePages(_ids),
+                      ),
+                    if (c.active?.isPdf == true ||
+                        c.active?.sourceExtension == null)
+                      _pageAction(
+                        '회전',
+                        Icons.rotate_right,
+                        c.locked
+                            ? null
+                            : () {
+                                c.checkpoint();
+                                for (final page in c.active!.pages.where(
+                                  (page) => _ids.contains(page.id),
+                                )) {
+                                  page.quarterTurns =
+                                      (page.quarterTurns + 1) % 4;
+                                }
+                                c.changed();
+                              },
+                      ),
                     _pageAction(
                       '책갈피',
                       Icons.bookmark_outline,
                       c.locked ? null : () => _pageMenu(c.page!),
                     ),
-                    _pageAction('추출', Icons.content_cut, _extract),
+                    if (c.active?.isPdf == true ||
+                        c.active?.sourceExtension == null)
+                      _pageAction('추출', Icons.content_cut, _extract),
                     _pageAction(
                       '삭제',
                       Icons.delete_outline,
                       c.locked ? null : _delete,
                     ),
-                    _pageAction(
-                      '용지',
-                      Icons.description_outlined,
-                      c.locked ? null : widget.onPageSettings,
-                    ),
+                    if (c.active?.sourceExtension == null)
+                      _pageAction(
+                        '용지',
+                        Icons.description_outlined,
+                        c.locked ? null : widget.onPageSettings,
+                      ),
                   ],
                 ),
               ),

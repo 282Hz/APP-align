@@ -57,13 +57,10 @@ void main() {
       AlignApp(controller: controller, pdf: PdfService(LocalStore(folder))),
     );
     await tester.pumpAndSettle();
-    await selectDocumentGroup(tester, 'insert');
-    final shape = find.byTooltip('도형');
-    final equation = find.byTooltip('수식');
-    expect(tester.getCenter(shape).dx, lessThan(tester.getCenter(equation).dx));
-    await tester.ensureVisible(equation);
-    await tester.tap(equation);
-    await tester.pumpAndSettle();
+    await tapDocumentTool(tester, 'insert');
+    final equation = find.text('수식');
+    expect(equation, findsOneWidget);
+    await tapToolControl(tester, equation);
     expect(find.text('수식 삽입'), findsOneWidget);
     await tester.tap(find.byTooltip('수식 붙여넣기'));
     await tester.pumpAndSettle();

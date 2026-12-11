@@ -4,6 +4,7 @@ import 'dart:ui' as ui;
 
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart' show Clipboard, ClipboardData;
 
 import '../../app/theme.dart';
 import '../../core/ids.dart';
@@ -46,10 +47,10 @@ class PageSurface extends StatefulWidget {
     this.onWriting,
   });
   @override
-  State<PageSurface> createState() => _PageSurfaceState();
+  State<PageSurface> createState() => PageSurfaceState();
 }
 
-class _PageSurfaceState extends State<PageSurface>
+class PageSurfaceState extends State<PageSurface>
     with TickerProviderStateMixin {
   WorkspaceController get c => widget.controller;
   NotePage get page => c.data.documents[widget.documentId]!.pages.firstWhere(
@@ -2175,17 +2176,37 @@ class _PageSurfaceState extends State<PageSurface>
       r'(?:Fig(?:ure)?\.?|그림)\s*(\d+)',
       caseSensitive: false,
     ).firstMatch(hit.text);
-    if (match == null) return;
+    final textSelection =
+        c.data.documents[widget.documentId]?.isPdf == true &&
+        WorkspaceController.selectionTools.contains(c.tool);
+    if (match == null && !textSelection) return;
     await panel<void>(
       context,
-      hit.text,
-      (ctx) => ListTile(
-        leading: const Icon(Icons.picture_in_picture_alt),
-        title: const Text('그림 띄우기'),
-        onTap: () async {
-          Navigator.pop(ctx);
-          await _findFigure(match.group(1)!);
-        },
+      'PDF 텍스트',
+      (ctx) => Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          if (textSelection) ...[
+            SelectableText(hit.text),
+            ListTile(
+              leading: const Icon(Icons.copy),
+              title: const Text('텍스트 복사'),
+              onTap: () {
+                Clipboard.setData(ClipboardData(text: hit.text));
+                Navigator.pop(ctx);
+              },
+            ),
+          ],
+          if (match != null)
+            ListTile(
+              leading: const Icon(Icons.picture_in_picture_alt),
+              title: const Text('그림 띄우기'),
+              onTap: () async {
+                Navigator.pop(ctx);
+                await _findFigure(match.group(1)!);
+              },
+            ),
+        ],
       ),
     );
   }
@@ -2301,7 +2322,7 @@ class _PageSurfaceState extends State<PageSurface>
         } else if (object.kind == 'equation') {
           await _editEquation(object);
         } else if (object.kind == 'image') {
-          _cropImage(object);
+          cropImage(object);
         }
       case 'copy':
         c.mutatePage(
@@ -2502,7 +2523,7 @@ class _PageSurfaceState extends State<PageSurface>
                 title: const Text('자르기'),
                 onTap: () {
                   Navigator.pop(ctx);
-                  _cropImage(o);
+                  cropImage(o);
                 },
               ),
           ],
@@ -2898,7 +2919,7 @@ class _PageSurfaceState extends State<PageSurface>
     );
   }
 
-  void _cropImage(PageObject object) {
+  void cropImage(PageObject object) {
     var inset = 0.0;
     panel<void>(
       context,

@@ -244,13 +244,9 @@ void main() {
         PageEffect(objectId: o.id, kind: EffectKind.fade),
       );
       await setup(tester, c);
-      await selectDocumentGroup(tester, 'view');
-      await tester.tap(find.byTooltip('발표'));
-      await tester.pumpAndSettle();
-      await tester.tap(find.text('도구 설정'));
-      await tester.pumpAndSettle();
-      await tester.tap(find.text('발표 시작'));
-      await tester.pumpAndSettle();
+
+      await tapDocumentTool(tester, 'presentation');
+      await tapToolControl(tester, find.text('현재 쪽부터'));
       await captureReview(tester, 'presentation');
       await tester.tap(find.byTooltip('대본'));
       await tester.pumpAndSettle();

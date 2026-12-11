@@ -13,6 +13,7 @@ import '../models/workspace.dart';
 import '../core/image_tasks.dart';
 import 'local_store.dart';
 import 'ocr_service.dart';
+import 'pdf_annotations.dart';
 import 'dart:convert';
 
 class TextHit {
@@ -60,6 +61,18 @@ class PdfService {
     while(pending.isNotEmpty){final entry=pending.removeLast();final destination=entry.dest?.pageNumber;
       if(destination!=null&&destination>0&&destination<=pages.length)pages[destination-1].bookmark??=entry.title;
       pending.addAll(entry.children);
+    }
+    // PDFium can still open PDF revisions the optional transition reader cannot parse.
+    try {
+      final reader = PdfAnnotations(bytes);
+      final ids = reader.pageIds();
+      if (ids.length == pages.length) {
+        for (final (index, id) in ids.indexed) {
+          reader.readPageTransition(id, pages[index]);
+        }
+      }
+    } on FormatException {
+      // Keep the imported document available even without editable transitions.
     }
     return pages;});
   }

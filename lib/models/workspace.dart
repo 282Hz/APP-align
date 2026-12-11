@@ -52,6 +52,8 @@ enum TextLayout { free, titleBody, body, columns }
 
 enum EffectKind { appear, disappear, fade, move }
 
+enum PageTransition { none, fade, push, wipe, dissolve }
+
 const toolNames = [
   '이동',
   '펜',
@@ -475,6 +477,9 @@ class PageEffect {
 
 class NotePage {
   String id, script, recognizedText;
+  PageTransition transition;
+  bool transitionEdited;
+  int transitionMilliseconds;
   String? source, bookmark;
   int sourcePage, quarterTurns, paperColor;
   double width,
@@ -515,6 +520,9 @@ class NotePage {
     this.bookmark,
     this.script = '',
     this.recognizedText = '',
+    this.transition = PageTransition.none,
+    this.transitionEdited = false,
+    this.transitionMilliseconds = 500,
     List<InkStroke>? strokes,
     List<PageObject>? objects,
     List<PageEffect>? effects,
@@ -549,6 +557,10 @@ class NotePage {
     'paperColor': paperColor,
     'bookmark': bookmark,
     'script': script,
+    if (transition != PageTransition.none) 'transition': transition.name,
+    if (transitionEdited) 'transitionEdited': true,
+    if (transitionMilliseconds != 500)
+      'transitionMilliseconds': transitionMilliseconds,
     'recognizedText': recognizedText,
     'strokes': strokes.map((v) => v.toJson()).toList(),
     'objects': objects.map((v) => v.toJson()).toList(),
@@ -579,6 +591,14 @@ class NotePage {
     paperColor: j['paperColor'] ?? 0xffffffff,
     bookmark: j['bookmark'],
     script: j['script'] ?? '',
+    transitionEdited: j['transitionEdited'] == true,
+    transition:
+        PageTransition.values
+            .where((item) => item.name == j['transition'])
+            .firstOrNull ??
+        PageTransition.none,
+    transitionMilliseconds:
+        (j['transitionMilliseconds'] as num?)?.toInt().clamp(0, 60000) ?? 500,
     recognizedText: j['recognizedText'] ?? '',
     strokes: (j['strokes'] as List? ?? [])
         .map((v) => InkStroke.fromJson(Map<String, dynamic>.from(v)))
@@ -643,6 +663,29 @@ class NoteDocument {
   }) : id = id ?? newId(),
        pages = pages ?? [NotePage()],
        metadata = metadata ?? {};
+  String? get sourceExtension {
+    final extension = (metadata['originalFormat'] as String?)?.toLowerCase();
+    if (const {
+      'txt',
+      'pdf',
+      'pptx',
+      'png',
+      'jpg',
+      'jpeg',
+    }.contains(extension)) {
+      return extension;
+    }
+    if (metadata['originalText'] is String) return 'txt';
+    if (metadata['originalPresentation'] is String) return 'pptx';
+    return null;
+  }
+
+  bool get isPlainText => sourceExtension == 'txt';
+  bool get isPdf => sourceExtension == 'pdf';
+  bool get isImage => const {'png', 'jpg', 'jpeg'}.contains(sourceExtension);
+  bool get supportsSlides =>
+      sourceExtension == null || sourceExtension == 'pptx';
+
   Json toJson() => {
     'id': id,
     'title': title,
