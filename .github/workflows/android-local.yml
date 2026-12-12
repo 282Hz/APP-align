@@ -1,8 +1,5 @@
 name: Android local build
 on:
-  push:
-    branches: [main]
-    paths: ['lib/**','assets/**','android/**','pubspec.*','tool/**','.github/workflows/android-local.yml']
   workflow_dispatch:
 permissions:
   contents: read
@@ -11,7 +8,7 @@ concurrency:
   cancel-in-progress: false
 jobs:
   apk:
-    if: github.repository == '282Hz/APP-align' && github.actor == github.repository_owner && github.ref == 'refs/heads/main'
+    if: github.event_name == 'workflow_dispatch' && github.repository == '282Hz/APP-align' && github.actor == github.repository_owner && github.ref == 'refs/heads/main'
     runs-on: [self-hosted, Windows, X64, app-local]
     timeout-minutes: 45
     defaults:

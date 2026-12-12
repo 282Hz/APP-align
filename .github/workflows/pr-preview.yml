@@ -1,0 +1,186 @@
+name: PR 확인용 빌드
+run-name: 'PR #${{ inputs.pr_number }} · ${{ inputs.target }}'
+
+on:
+  workflow_dispatch:
+    inputs:
+      pr_number:
+        description: 병합 전 확인할 PR 번호
+        required: true
+        type: string
+      target:
+        description: 빌드할 플랫폼
+        required: true
+        default: apk
+        type: choice
+        options:
+          - apk
+          - windows
+permissions:
+  contents: read
+  pull-requests: read
+
+jobs:
+  preview:
+    if: >-
+      github.event.repository.private &&
+      github.repository_owner == '282Hz' &&
+      github.actor == github.repository_owner &&
+      github.triggering_actor == github.repository_owner &&
+      github.ref_name == github.event.repository.default_branch
+    runs-on: [self-hosted, Windows, X64, app-local]
+    timeout-minutes: 90
+    defaults:
+      run:
+        shell: powershell -NoLogo -NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -File "{0}"
+    steps:
+      - name: Identify the commit of the requested PR
+        id: source
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ inputs.pr_number }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if ($env:PR_NUMBER -cnotmatch '^[1-9][0-9]{0,8}$') { throw 'Enter a PR number, such as 12.' }
+          $uri = "$env:GITHUB_API_URL/repos/$env:GITHUB_REPOSITORY/pulls/$env:PR_NUMBER"
+          $headers = @{ Authorization = "Bearer $env:GH_TOKEN"; Accept = 'application/vnd.github+json' }
+          $pull = Invoke-RestMethod -Uri $uri -Headers $headers
+          if ($pull.state -ne 'open' -or $pull.base.ref -ne $env:DEFAULT_BRANCH -or
+              $pull.head.repo.full_name -ne $env:GITHUB_REPOSITORY -or
+              $pull.user.login -ne $env:GITHUB_REPOSITORY_OWNER) {
+            throw 'Choose an open PR from the repository owner targeting the default branch of this repository.'
+          }
+          $revision = $pull.head.sha
+          if ($revision -cnotmatch '^[0-9a-f]{40}$') { throw 'Invalid PR commit SHA.' }
+          "revision=$revision" | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append
+
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ steps.source.outputs.revision }}
+          persist-credentials: false
+
+      - name: Build and save the preview
+        env:
+          PR_NUMBER: ${{ inputs.pr_number }}
+          PR_REVISION: ${{ steps.source.outputs.revision }}
+          PREVIEW_TARGET: ${{ inputs.target }}
+          GIT_CONFIG_COUNT: '1'
+          GIT_CONFIG_KEY_0: safe.directory
+          GIT_CONFIG_VALUE_0: C:/develop/flutter
+        run: |
+          $ErrorActionPreference = 'Stop'
+          function Assert-Exit([string]$Step) {
+            if ($LASTEXITCODE -ne 0) { throw "$Step failed ($LASTEXITCODE)." }
+          }
+          $revision = git rev-parse HEAD
+          Assert-Exit 'Read checked-out revision'
+          if ($revision -cne $env:PR_REVISION) { throw 'Checked-out revision does not match the PR.' }
+          $name = 'preview-PR{0}-{1}-run{2}-{3}' -f $env:PR_NUMBER, $revision.Substring(0, 12),
+            $env:GITHUB_RUN_ID, $env:GITHUB_RUN_ATTEMPT
+          $env:FLUTTER_ROOT = 'C:\develop\flutter'
+          $env:PATH = "$env:FLUTTER_ROOT\bin;$env:PATH"
+          $flutter = Join-Path $env:FLUTTER_ROOT 'bin\flutter.bat'
+          $dart = Join-Path $env:FLUTTER_ROOT 'bin\dart.bat'
+          if (!(Test-Path -LiteralPath $flutter -PathType Leaf)) { throw "Flutter is missing: $flutter" }
+          if ($env:PREVIEW_TARGET -eq 'apk') {
+            $sdkSource = $env:ANDROID_HOME
+            if (!$sdkSource) { $sdkSource = $env:ANDROID_SDK_ROOT }
+            if (!$sdkSource) { $sdkSource = 'C:\Users\User\AppData\Local\Android\Sdk' }
+            $env:ANDROID_HOME = Join-Path (Split-Path -Parent $env:RUNNER_TEMP) 'align-android-sdk'
+            $env:ANDROID_SDK_ROOT = $env:ANDROID_HOME
+            if (!(Test-Path -LiteralPath "$env:JAVA_HOME\bin\java.exe" -PathType Leaf)) {
+              $env:JAVA_HOME = 'C:\Program Files\Android\Android Studio\jbr'
+            }
+            $env:PATH = "$env:JAVA_HOME\bin;$env:PATH"
+            $apkRoot = 'C:\develop\APK'
+            New-Item -ItemType Directory -Path $apkRoot -Force | Out-Null
+            $deadline = [DateTime]::UtcNow.AddMinutes(30)
+            $lock = $null
+            while (!$lock) {
+              try { $lock = [IO.File]::Open((Join-Path $apkRoot '.android-build.lock'), 'OpenOrCreate', 'ReadWrite', 'None') }
+              catch [IO.IOException] {
+                if ([DateTime]::UtcNow -ge $deadline) { throw 'Another Android build still holds the build lock.' }
+                Start-Sleep -Seconds 5
+              }
+            }
+            try {
+              if ($sdkSource -ne $env:ANDROID_HOME) {
+                foreach ($component in @('licenses', 'platform-tools', 'platforms', 'build-tools', 'ndk\28.2.13676358')) {
+                  $source = Join-Path $sdkSource $component
+                  if (!(Test-Path -LiteralPath $source -PathType Container)) { continue }
+                  $sdkTarget = Join-Path $env:ANDROID_HOME $component
+                  & robocopy.exe $source $sdkTarget /E /COPY:DAT /DCOPY:DA /XJ /R:2 /W:2 /NFL /NDL /NJH /NJS /NP
+                  if ($LASTEXITCODE -ge 8) { throw "Staging Android SDK component $component failed." }
+                }
+              }
+              if (!(Test-Path -LiteralPath (Join-Path $env:ANDROID_HOME 'platforms') -PathType Container)) {
+                throw 'Android SDK platforms are missing.'
+              }
+
+              & $dart tool/bootstrap.dart android
+              Assert-Exit 'Prepare Android project'
+              # Use a separate package ID and the Android debug key for preview installs.
+              $gradle = 'android/app/build.gradle.kts'
+              if (!(Test-Path -LiteralPath $gradle -PathType Leaf)) { throw 'Android app Gradle script is missing.' }
+              @'
+
+            android {
+                buildTypes.getByName("release") {
+                    applicationIdSuffix = ".prpreview"
+                    signingConfig = signingConfigs.getByName("debug")
+                }
+            }
+          '@ | Add-Content -LiteralPath $gradle -Encoding utf8
+              & $flutter build apk --release --target-platform android-arm64,android-x64
+              Assert-Exit 'Build preview APK'
+              $package = 'build/app/outputs/flutter-apk/app-release.apk'
+              $tools = Get-ChildItem -LiteralPath (Join-Path $env:ANDROID_HOME 'build-tools') -Directory |
+                Where-Object { $_.Name -match '^[0-9]+\.[0-9]+\.[0-9]+$' } |
+                Sort-Object { [version]$_.Name } -Descending | Select-Object -First 1
+              if (!$tools) { throw 'Android SDK build tools are missing.' }
+              & (Join-Path $tools.FullName 'apksigner.bat') verify $package
+              Assert-Exit 'Verify preview signature'
+              $manifest = & (Join-Path $tools.FullName 'aapt.exe') dump badging $package
+              Assert-Exit 'Inspect preview package ID'
+              if ($manifest[0] -notmatch "^package: name='[^']+\.prpreview'") {
+                throw 'Preview APK must have a separate application ID.'
+              }
+            } finally {
+              $lock.Dispose()
+            }
+            $destination = Join-Path $apkRoot 'APP-align'
+            $fileName = "$name.apk"
+          } elseif ($env:PREVIEW_TARGET -eq 'windows') {
+            & $dart tool/bootstrap.dart windows
+            Assert-Exit 'Prepare Windows project'
+            & $flutter build windows --release
+            Assert-Exit 'Build Windows preview'
+            $release = 'build/windows/x64/runner/Release'
+            foreach ($required in @('align_notes.exe', 'flutter_windows.dll', 'data\app.so')) {
+              if (!(Test-Path -LiteralPath (Join-Path $release $required) -PathType Leaf)) {
+                throw "Windows preview file missing: $required"
+              }
+            }
+            $package = Join-Path $env:RUNNER_TEMP "$name.zip"
+            Compress-Archive -Path "$release\*" -DestinationPath $package
+            $destination = 'C:\develop\EXE\APP-align'
+            $fileName = "$name-Windows.zip"
+          } else {
+            throw 'Unsupported preview platform.'
+          }
+          New-Item -ItemType Directory -Path $destination -Force | Out-Null
+          $target = Join-Path $destination $fileName
+          $pending = "$target.partial"
+          try {
+            Copy-Item -LiteralPath $package -Destination $pending
+            $hash = (Get-FileHash -LiteralPath $pending -Algorithm SHA256).Hash
+            if ($hash -ne (Get-FileHash -LiteralPath $package -Algorithm SHA256).Hash) {
+              throw 'Preview package copy did not match the build output.'
+            }
+            Move-Item -LiteralPath $pending -Destination $target
+          } finally {
+            if (Test-Path -LiteralPath $pending) { Remove-Item -LiteralPath $pending -Force }
+          }
+          @("PR #$env:PR_NUMBER", '', "Commit: $revision", '', "File on the Windows PC: $target",
+            '', "SHA-256: $hash") | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Encoding utf8 -Append
